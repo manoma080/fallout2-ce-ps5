@@ -143,6 +143,13 @@ Host-side regression tests (no console, no cross toolchain):
 bash tools/test-core.sh /path/to/another-pristine-engine-checkout
 ```
 
+`tools/test-core.sh` applies the whole series twice (once to prove a dirty tree
+is rejected), then runs `test-startup`, `test-storage`, `test-controller`,
+`test-text-dialog`, `test-external-input`, `test-display-override` and
+`test-display-scale`, checks the app identity, the generated icon, the shipped
+`display-override.cfg` and the privacy rules. `ps5/test-keyboard-link.sh` needs
+the cross-linked PIE, so it runs after `ps5/build.sh` in the pinned image.
+
 ## Install on the console
 
 1. Unpack `PPSA99742.zip` with your loader's package installer, or copy the
@@ -155,13 +162,14 @@ bash tools/test-core.sh /path/to/another-pristine-engine-checkout
    preflight working.
 
 The ZIP contains only `eboot.bin`, `sce_module/libc.prx`, `sce_sys/param.json`,
-`sce_sys/icon0.png` and `licenses/`. No game data is ever packaged.
+`sce_sys/icon0.png`, `fallout2/display-override.cfg` and `licenses/`. No game
+data is ever packaged; `ps5/stage.sh` allowlists exactly those members.
 
 ## Runtime paths and saves
 
 | Path | Access | Contents |
 | --- | --- | --- |
-| `/app0/fallout2/` | read | Your `master.dat`, `critter.dat`, optional patches, loose `data/`, music. Also where the optional `display-override.cfg` is read from. |
+| `/app0/fallout2/` | read | Your `master.dat`, `critter.dat`, optional patches, loose `data/`, music. The staged `display-override.cfg` is read from here too. |
 | `/download0/fallout2/fallout2.cfg` | read/write | Display and gameplay settings. |
 | `/download0/fallout2/data/SAVEGAME/` | read/write | Save slots. |
 | `/download0/fallout2/data/` (map, automap, proto scratch) | read/write | Engine scratch files. |
@@ -174,17 +182,35 @@ parsed. If the writable mount is missing, settings and saves are lost on quit.
 
 ## Display override
 
-The engine renders at 640×480 logical pixels by default. To request a larger
-output without stretching the UI, drop a plain-text file at
-`/app0/fallout2/display-override.cfg` (over FTP: `PPSA99742/fallout2/display-override.cfg`)
-containing only:
+The PS5 video driver exposes one fixed 1920×1080 ABGR8888 surface. CE renders
+into a logical framebuffer of `resolution / scale`, and SDL upscales that to the
+panel with nearest-neighbour sampling, so `scale` sets how large the fixed-size
+interface (menus, character sheet, dialogue) appears.
+
+The title **ships** `fallout2/display-override.cfg`, staged beside your game
+data and read at `/app0/fallout2/display-override.cfg`:
 
 ```ini
 [screen]
 resolution_x=1920
 resolution_y=1080
-scale=1
+scale=2
 ```
+
+That is 960×540 logical pixels with a 2× interface; the UI is roughly the
+original 640×480 size. The three settings that matter at 1080p:
+
+| Interface | Logical framebuffer | `[screen]` |
+| --- | --- | --- |
+| 1.0× (small; full widescreen) | 1920×1080 | `resolution_x=1920`, `resolution_y=1080`, `scale=1` |
+| 1.5× | 1280×720 | `resolution_x=1280`, `resolution_y=720`, `scale=1` |
+| 2.0× (shipped default) | 960×540 | `resolution_x=1920`, `resolution_y=1080`, `scale=2` |
+
+`scale` is an integer, and the logical size (`resolution / scale`) must stay at
+least 640×480, so other factors are reachable by changing `resolution_x/y` with
+`scale=1` (for example 1200×675 gives 1.6×). Delete the file to fall back to
+`[screen]` in `fallout2.cfg`. The shipped copy is staged on reinstall, so edit
+your own copy only after backing it up.
 
 Accepted grammar, exactly:
 
@@ -206,9 +232,6 @@ Remove the file and relaunch to return to the default. The override changes the
 game's framebuffer, not the console's HDMI mode: intro and menu art may still
 show bars, and widescreen should be judged in gameplay.
 
-> **Status:** the display-override slice is in review and is not part of the
-> merged patch series yet. Until it lands, the title is fixed at 640×480.
-
 ## Controls
 
 Movement is a virtual mouse pointer driven by the pad; every menu in Fallout 2
@@ -219,7 +242,7 @@ is clickable, so the whole game is reachable without a cursor-mode toggle.
 | Left stick | Move the pointer (radial deadzone, clamped to the screen edges). |
 | R3 (hold) | Slow pointer mode for fine clicks (≈180 px/s instead of ≈500). |
 | Cross | Left mouse button; hold to drag items and map scrollbars. |
-| Circle | Right mouse button — and therefore **back/cancel** in menus, dialogue and the inventory. |
+| Circle | Right-click in the world, inventory, barter and loot (cycles the cursor / moves items); **Back/Cancel** in dialogue, pip-boy, character sheet, skilldex, automap, options, save/load, preferences, help and the world map. |
 | Square | Enter (confirm, skip movie, end line). |
 | Triangle | Inventory. |
 | L1 | Character sheet. |
@@ -234,8 +257,12 @@ Notes:
 - Shortcuts are one press per hold and mean the same as the key in the current
   screen; they do not repeat.
 - Right-stick panning works only in the local map, not in menus, dialogue, the
-  world map or the automap. Let the stick recentre after a disconnect or focus
-  loss to rearm it. *(Pending slice: not in the merged series yet.)*
+  world map or the automap. It steps at the engine's own scroll cadence (one
+  cell per cooldown, held direction repeated), not one cell per frame, so the
+  map does not run away. Let the stick recentre after a disconnect or focus
+  loss to rearm it.
+- Circle emits at most one Back/Escape per press: a press seen by both the pad
+  poll and the hotkey pump still cancels once, and a held Circle cannot repeat.
 - Releasing a button while the pad disconnects does not produce a stuck click or
   key; press again after reconnecting.
 - Touch-surface gestures, lightbar and rumble are not used.
@@ -243,7 +270,7 @@ Notes:
 ## Keyboard and mouse
 
 A USB keyboard and mouse are supported and share the same logical pointer as the
-pad. *(Pending slice.)*
+pad. Both are optional; the pad alone can play the whole game.
 
 - **Keyboard:** A–Z, 0–9, punctuation, Space, Enter, Escape, Backspace, Tab,
   Caps Lock, F1–F12, Insert/Home/PageUp/Delete/End/PageDown, arrows, keypad and
@@ -310,10 +337,11 @@ by hand, keep `sce_sys/param.json` and `sce_sys/icon0.png` inside the folder,
 and reboot or refresh the home screen afterwards. A package missing the icon or
 with a malformed `param.json` is silently ignored.
 
-**Black bars, a small picture, or a blurry stretched image.** The engine renders
-640×480. Use `display-override.cfg` (see above) to ask VideoOut for 1920×1080
-with `scale=1`, then judge the result in gameplay rather than in the intro.
-The override cannot change the console's HDMI output mode.
+**Black bars, a small picture, or a blurry stretched image.** The title ships
+`fallout2/display-override.cfg` (1920×1080, `scale=2` → 960×540 logical, 2×
+interface). Change `scale` or `resolution_x/y` as described above and judge the
+result in gameplay rather than in the intro. The override cannot change the
+console's HDMI output mode.
 
 **Controller not detected.** The pad must be assigned to the user who launched
 the title; a pad on a guest or second account is not visible. Reconnect the pad
@@ -331,19 +359,56 @@ debugging.
 
 ## How the port is put together
 
-The patch series is ordered and each slice is independently testable:
+The patch series is ordered and each slice is independently testable. Order
+matters: every slice after 0004 was produced against the tree left by the one
+before it. `tools/apply-port.sh` applies exactly this list.
 
 | Patch | Slice |
 | --- | --- |
-| `0001-native-software-core.patch` | PS5 platform layer: startup, storage preflight, runtime shims (`dirent`, heap, libc, path, threads), CMake toolchain, native title packaging, software-renderer presentation. |
+| `0001-native-software-core.patch` | PS5 platform layer: startup, runtime shims (`dirent`, heap, libc, path, threads), CMake toolchain, native title packaging, software-renderer presentation. |
 | `0002-dualsense-input.patch` | Portable pad model and the SDL/CE input seam: left-stick pointer, R3 slow mode, buttons as mouse and shortcuts. |
 | `0003-data-path-and-launcher-icon.patch` | Game data path (`/data/fallout2`), SELF packaging and first launcher icon. |
 | `0004-use-app-sandbox.patch` | Run from the title's own sandbox (`/app0/fallout2/`) instead of a shared data directory. |
+| `0005-explicit-storage-roots.patch` | Split read-only asset and writable state roots, anchor every file lookup, prove the state directory is writable, and replace `chdir`/`getcwd` with explicit resolution. |
+| `0006-disable-native-keyboard-ime.patch` | SDL fork patch that stops the PS5 video backend from opening `sceKeyboard`/IME at device creation (the title faults there); the engine gets a link check instead. |
+| `0007-native-text-dialog.patch` | On-demand PS5 IME dialog for character names and save descriptions, with the original length limits and validation; the CE editor stays as the fallback. |
+| `0008-shared-filename-dialog.patch` | One filename picker for `.GCD`/`.TXT` save and load lists, so manual names work in both. |
+| `0009-display-override.patch` | `display-override.cfg` parser and `svga.cc` wiring: logical framebuffer from `resolution / scale`, validated against 1920×1080 and a 640×480 minimum. |
+| `0010-cursor-speed.patch` | Resolution-aware pointer scaling: pad pointer speed follows `screenGetWidth()` instead of assuming 640 px. |
+| `0011-right-stick-map-pan.patch` | Right-stick eight-way map panning in the local map and the player's combat turn. |
+| `0012-right-stick-pan-cadence.patch` | Pan steps at the engine's scroll cooldown instead of once per frame, so the map moves at the normal keyboard cadence. |
+| `0013-external-keyboard-mouse.patch` | USB keyboard and mouse behind SDL: HID mapping, presence gating, disconnect releases, mouse/pad button OR-ing, IME fallback when no keyboard is detected. |
+| `0014-circle-back-and-ui-scale.patch` | Circle as Back/Cancel (right-click stays in cursor-driven screens), one Escape per press, and the shipped 1920×1080 `scale=2` default. |
 | `0100-launcher-icon.patch` | Replaces the placeholder icon with the original artwork generated by `tools/make-icon.py`. |
 
-Slices 0005–0099 are reserved for in-review work (explicit storage roots,
-external keyboard/mouse, native text dialog, display override). New slices take
-the next free number and must apply after the ones they build on.
+New slices take the next free `00NN` and must apply after the ones they build
+on; `0100` stays last because it only replaces launcher artwork.
+
+Reproducibility, verified on 2026-11-24 by applying the series to a fresh
+checkout of `df05015` and hashing the result with `git write-tree`:
+
+| After | Tree |
+| --- | --- |
+| `0004` | `2fd55dbfc3f4f9b4f4a7a21ad1ed2c7eae083b7e` |
+| `0005` | `5f178edc69574e8e60a5539c83cc476165fab3c9` |
+| `0006` | `37ed595f38e1799770ac090d2758c01525de7e46` |
+| `0007` | `9e89e1586541e5d11ae33f334d9406f6c2b2d8a0` |
+| `0008` | `b374ecab4744445a9ac791141494d75671b117fa` |
+| `0009` | `0137c23d5617772ac02bf5462c73c01cf290125f` |
+| `0010` | `f5138d5af53cc12cb50e94567e06806c743fe605` |
+| `0011` | `201c004a539c982659ff9e1f9de381e56dfacf85` |
+| `0012` | `6968fba3bad680cc40d7c87d2c9bb141b3361635` |
+| `0013` | `3095fd95db8161cbeb062b815fd85854856a2e59` |
+| `0014` | `94e50397e8334623462a66803b20fda1159ce018` |
+| `0100` (whole series) | `8953667dae8e63b0f75ffddc3b4d59633ac6a2ea` |
+
+The console build's source tree was `fc0190810325210055e62b7799320622d299b352`
+(without the `0100` artwork). The replay differs from it only in
+`ps5/README.md`, `ps5/NOTICES.md` and `ps5/sce_sys/param.json` — the documentation
+and app-identity update made after that build. Every source, test, script and
+packaging file is byte-identical. The three files are kept as-is because
+reverting them would restore a private build-host path that
+`tools/privacy-check.sh` (and CI) rejects.
 
 Design notes:
 

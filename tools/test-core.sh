@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Apply the full patch series to a pristine engine checkout and run every host
 # regression. No cross toolchain, no console and no game data are needed.
+#
+# ps5/test-keyboard-link.sh needs the cross-linked PIE and therefore only runs
+# after ps5/build.sh in the pinned image; it is not part of this host suite.
 set -euo pipefail
 root=$(cd -- "$(dirname -- "$0")/.." && pwd)
 [[ $# == 1 ]] || { echo "usage: $0 CLEAN_ENGINE_CHECKOUT" >&2; exit 2; }
@@ -16,9 +19,11 @@ if "$root/tools/apply-port.sh" "$engine"; then
 fi
 
 # The applied tree must be exactly what the repository documents.
-bash "$engine/ps5/test-startup.sh"
-bash "$engine/ps5/test-controller.sh"
-grep -Fq 'ps5EnterGameDirectory("/app0/fallout2/")' "$engine/src/win32.cc"
+for test in test-startup test-storage test-controller test-text-dialog \
+            test-external-input test-display-override test-display-scale; do
+    bash "$engine/ps5/$test.sh"
+done
+grep -Fq 'ps5InitializeStorage("/app0/fallout2", "/download0/fallout2")' "$engine/src/win32.cc"
 
 # App identity: neutral name, no "core test" wording anywhere in the staged tree.
 python3 - "$engine/ps5/sce_sys/param.json" <<'PY'
@@ -50,6 +55,13 @@ assert data[12:16] == b"IHDR"
 assert struct.unpack_from(">II", data, 16) == (512, 512)
 assert data[24:26] == b"\x08\x02", "expected 8-bit RGB"
 PY
+
+# The staged title ships the 1920x1080, 2x interface override by default.
+test -f "$engine/ps5/display-override.cfg"
+grep -Fq 'resolution_x=1920' "$engine/ps5/display-override.cfg"
+grep -Fq 'resolution_y=1080' "$engine/ps5/display-override.cfg"
+grep -Fq 'scale=2' "$engine/ps5/display-override.cfg"
+grep -Fq "'fallout2/display-override.cfg'" "$engine/ps5/stage.sh"
 
 # Nothing machine-specific may reach the generated tree.
 if grep -rIq -E '\$HOME/\.hermes|ps5-dev/vulkan-study|/home/[a-z]' "$engine/ps5/README.md"; then

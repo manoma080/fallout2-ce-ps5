@@ -1,0 +1,334 @@
+diff --git a/ps5/README.md b/ps5/README.md
+index 5c20cb2..e417d5f 100644
+--- a/ps5/README.md
++++ b/ps5/README.md
+@@ -39,8 +39,9 @@ Image ID `sha256:6b8bf9d8a282e58200cf80d0e8474ddfb4debf38204054b9c9de57c63315f37
+ ### Controller
+ 
+ - Left stick moves the pointer (radial deadzone, edge clamp); hold R3 for slower movement. Cross and Circle are left/right mouse buttons, including holds and drags.
++- Right stick pans the local isometric map in eight directions during exploration and the player's combat turn, without moving the pointer. Holding it repeats at up to 10 steps per second through the normal map bounds. Menus, dialogue, world map and automap do not use this control. Let the stick return to center to rearm it after focus loss or pad disconnect.
+ - One press per hold: Square = Enter, Triangle = inventory, L1 = character, R1 = Pip-Boy, Options = Escape, D-pad = arrow keys, touchpad click = Space. Shortcuts have the same meaning as their keys in the current CE screen. No touch-surface gestures, physical keyboard backend, or multiplayer pad routing.
+-- `bash ps5/test-controller.sh` runs the portable model and CE input seam on Linux with SDL2 development headers and a host C++17 compiler. It uses a virtual SDL game controller and substitutes only the native driver’s physical-connection result. `ps5/build.sh` applies the controller SDL patch automatically if a previously prepared SDL source cache still has only the base patches.
++- `bash ps5/test-controller.sh` runs the portable model and CE input seam on Linux with SDL2 development headers and a host C++17 compiler. It uses a virtual SDL game controller, a stand-in for the native physical-connection flag, and test doubles for gameplay state and the map scroll destination. `ps5/build.sh` applies the controller SDL patch automatically if a previously prepared SDL source cache still has only the base patches.
+ - On hardware, check main-menu clicks, an inventory drag, held right click, shortcuts in game and menus, all four screen edges, and unplug/reconnect while holding a click or shortcut. Release and press again after reconnect; the held input should not reactivate by itself. Square can test skipping movies.
+ 
+ ### Native text dialog
+diff --git a/ps5/tests/controller_test.cc b/ps5/tests/controller_test.cc
+index 149b336..6b74af6 100644
+--- a/ps5/tests/controller_test.cc
++++ b/ps5/tests/controller_test.cc
+@@ -1,14 +1,25 @@
+ #include "dinput.h"
++#include "game.h"
+ #include "kb.h"
+ #include "platform/ps5/controller.h"
++#include "platform/ps5/map_pan.h"
+ #include "platform/ps5/pad.h"
+ #include "settings.h"
+ 
+ #include <cassert>
+ #include <cstdio>
+ #include <limits>
++#include <utility>
+ #include <vector>
+ 
++
++static std::vector<std::pair<int, int>> mapSteps;
++static bool isoDisabled;
++static bool uiDisabled;
++static bool scrollEnabled = true;
++static bool edgeScrolling;
++static fallout::GameState gameState = fallout::GameState::Normal;
++
+ namespace fallout {
+ Settings settings{};
+ SDL_Window* gSdlWindow = nullptr;
+@@ -17,6 +28,12 @@ int screenGetWidth() { return 640; }
+ int screenGetHeight() { return 480; }
+ bool screenIsExclusiveFullscreen() { return false; }
+ int debugPrint(const char*, ...) { return 0; }
++bool isoIsDisabled() { return isoDisabled; }
++bool gameUiIsDisabled() { return uiDisabled; }
++bool gmouse_scrolling_is_enabled() { return scrollEnabled; }
++int _gmouse_is_scrolling() { return edgeScrolling; }
++GameState gameGetState() { return gameState; }
++int mapScroll(int dx, int dy) { mapSteps.emplace_back(dx, dy); return 0; }
+ }
+ 
+ using namespace fallout;
+@@ -80,6 +97,38 @@ static void testResolutionAwareStickSpeed()
+     }
+ }
+ 
++static void testMapPanCadenceAndDirections()
++{
++    ps5::MapPan pan;
++    auto expect = [&](std::uint32_t tick, int x, int y) {
++        const auto step = pan.step(tick);
++        assert(step.x == x && step.y == y);
++    };
++    pan.sample(32767, 0);
++    expect(1, 0, 0); // A held stick on connection must first return to neutral.
++    pan.sample(8192, 0);
++    expect(2, 0, 0);
++    pan.sample(8193, 0);
++    expect(3, 1, 0);
++    expect(102, 0, 0);
++    expect(103, 1, 0);
++    pan.sample(32767, 1000);
++    expect(104, 0, 0); // Repeated samples do not restart the timer.
++    pan.sample(0, -32768);
++    expect(202, 0, 0); // Changing direction while held doesn't bypass the rate.
++    expect(203, 0, -1);
++    pan.sample(-32768, 32767);
++    expect(10000, -1, 1);
++    expect(10000, 0, 0); // No catch-up burst after a stall.
++    pan.sample(0, 0);
++    expect(10100, 0, 0);
++
++    pan.sample(0, 32767);
++    expect(UINT32_MAX - 50, 0, 1);
++    expect(48, 0, 0);
++    expect(49, 0, 1);
++}
++
+ static void testInputSeam()
+ {
+     assert(SDL_Init(SDL_INIT_VIDEO) == 0);
+@@ -106,6 +155,60 @@ static void testInputSeam()
+     button(SDL_CONTROLLER_BUTTON_A, true);
+     read();
+     assert(!mouse.buttons[0]); // ignore already-held input on first attach
++
++    auto rightStick = [&](int x, int y) {
++        assert(SDL_JoystickSetVirtualAxis(device, SDL_CONTROLLER_AXIS_RIGHTX, x) == 0);
++        assert(SDL_JoystickSetVirtualAxis(device, SDL_CONTROLLER_AXIS_RIGHTY, y) == 0);
++        dispatch(); // Sample continuously, including when gameplay isn't consuming pan.
++    };
++    rightStick(3500, -3500);
++    ps5::controllerPanLocalMap();
++    assert(mapSteps.empty());
++    rightStick(32767, -32768);
++    read();
++    assert(mouse.x == 320 && mouse.y == 240 && keys.empty());
++    isoDisabled = true;
++    ps5::controllerPanLocalMap();
++    isoDisabled = false;
++    uiDisabled = true;
++    ps5::controllerPanLocalMap();
++    uiDisabled = false;
++    scrollEnabled = false;
++    ps5::controllerPanLocalMap();
++    scrollEnabled = true;
++    edgeScrolling = true;
++    ps5::controllerPanLocalMap();
++    edgeScrolling = false;
++    gameState = GameState::DialogRequested;
++    ps5::controllerPanLocalMap();
++    gameState = GameState::DialogActive;
++    ps5::controllerPanLocalMap();
++    assert(mapSteps.empty());
++    gameState = GameState::DialogFinished;
++    ps5::controllerPanLocalMap();
++    ps5::controllerPanLocalMap();
++    assert((mapSteps == std::vector<std::pair<int, int>>{{1, -1}}));
++
++    physicalConnection = false;
++    dispatch();
++    ps5::controllerPanLocalMap();
++    physicalConnection = true;
++    dispatch();
++    ps5::controllerPanLocalMap();
++    assert(mapSteps.size() == 1);
++    gProgramIsActive = false;
++    ps5::controllerSuspend();
++    ps5::controllerPanLocalMap();
++    gProgramIsActive = true;
++    dispatch();
++    ps5::controllerPanLocalMap();
++    assert(mapSteps.size() == 1);
++    rightStick(0, 0);
++    rightStick(-32768, 1000);
++    ps5::controllerPanLocalMap();
++    assert((mapSteps == std::vector<std::pair<int, int>>{{1, -1}, {-1, 0}}));
++    rightStick(0, 0);
++
+     button(SDL_CONTROLLER_BUTTON_A, false);
+     read();
+     button(SDL_CONTROLLER_BUTTON_A, true);
+@@ -178,6 +281,7 @@ int main()
+ {
+     testStick();
+     testResolutionAwareStickSpeed();
++    testMapPanCadenceAndDirections();
+     testInputSeam();
+     std::puts("Controller model and CE input seam passed");
+ }
+diff --git a/src/game.cc b/src/game.cc
+index c922638..2ac1db8 100644
+--- a/src/game.cc
++++ b/src/game.cc
+@@ -1,6 +1,7 @@
+ #include "game.h"
+ 
+ #ifdef FALLOUT_PS5
++#include "platform/ps5/controller.h"
+ #include "platform/ps5/startup.h"
+ #endif
+ #include "platform/git_version.h"
+@@ -560,6 +561,15 @@ void gameExit()
+ // 0x442D44
+ int gameHandleKey(int eventCode, bool isInCombatMode)
+ {
++#ifdef FALLOUT_PS5
++    // Use the active local gameplay and player-turn loops, not the mapper.
++    // Leave existing arrow and wheel commands first access to mapScroll's cooldown.
++    if (!gIsMapper && eventCode != KEY_ARROW_LEFT && eventCode != KEY_ARROW_RIGHT
++        && eventCode != KEY_ARROW_UP && eventCode != KEY_ARROW_DOWN
++        && !(eventCode == -1 && (mouseGetEvent() & MouseButtonEvent::Wheel) != MouseButtonEvent::None)) {
++        ps5::controllerPanLocalMap();
++    }
++#endif
+     // NOTE: Uninline.
+     if (gameGetState() == GameState::DialogRequested) {
+         _gdialogSystemEnter();
+diff --git a/src/platform/ps5/controller.cc b/src/platform/ps5/controller.cc
+index 43579f6..f2bf7eb 100644
+--- a/src/platform/ps5/controller.cc
++++ b/src/platform/ps5/controller.cc
+@@ -2,7 +2,11 @@
+ 
+ #include "debug.h"
+ #include "dinput.h"
++#include "game.h"
++#include "game_mouse.h"
+ #include "kb.h"
++#include "map.h"
++#include "platform/ps5/map_pan.h"
+ #include "platform/ps5/pad.h"
+ #include "win32.h"
+ 
+@@ -15,6 +19,7 @@ namespace {
+ SDL_GameController* controller;
+ bool initialized;
+ Pad pad;
++MapPan mapPan;
+ Uint32 lastTick;
+ std::uint32_t pendingPresses;
+ 
+@@ -66,6 +71,8 @@ Frame poll()
+         sample.connected = true;
+         sample.x = SDL_GameControllerGetAxis(controller, SDL_CONTROLLER_AXIS_LEFTX) / 32767.0;
+         sample.y = SDL_GameControllerGetAxis(controller, SDL_CONTROLLER_AXIS_LEFTY) / 32767.0;
++        mapPan.sample(SDL_GameControllerGetAxis(controller, SDL_CONTROLLER_AXIS_RIGHTX),
++            SDL_GameControllerGetAxis(controller, SDL_CONTROLLER_AXIS_RIGHTY));
+         for (const auto& binding : bindings) {
+             if (SDL_GameControllerGetButton(controller, binding.sdl)) {
+                 sample.buttons |= binding.pad;
+@@ -73,6 +80,7 @@ Frame poll()
+         }
+     } else {
+         pendingPresses = 0;
++        mapPan = {};
+     }
+ 
+     const auto frame = pad.update(sample, elapsed);
+@@ -142,8 +150,24 @@ void controllerDispatchHotkeys(bool enabled, void (*emit)(int))
+ void controllerSuspend()
+ {
+     pad.update({}, 0);
++    mapPan = {};
+     pendingPresses = 0;
+     lastTick = SDL_GetTicks();
+ }
+ 
++void controllerPanLocalMap()
++{
++    const auto state = gameGetState();
++    if (!gProgramIsActive || isoIsDisabled() || gameUiIsDisabled()
++        || state == GameState::DialogRequested || state == GameState::DialogActive
++        || !gmouse_scrolling_is_enabled() || _gmouse_is_scrolling()) {
++        return;
++    }
++
++    const auto step = mapPan.step(SDL_GetTicks());
++    if (step.x != 0 || step.y != 0) {
++        mapScroll(step.x, step.y);
++    }
++}
++
+ } // namespace fallout::ps5
+diff --git a/src/platform/ps5/controller.h b/src/platform/ps5/controller.h
+index e0a1c78..a98ceee 100644
+--- a/src/platform/ps5/controller.h
++++ b/src/platform/ps5/controller.h
+@@ -11,6 +11,7 @@ void controllerResize(int width, int height);
+ void controllerSetPosition(int x, int y);
+ void controllerReadPointer(MouseData& mouse);
+ void controllerDispatchHotkeys(bool enabled, void (*emit)(int));
++void controllerPanLocalMap();
+ void controllerSuspend();
+ }
+ }
+diff --git a/src/platform/ps5/map_pan.h b/src/platform/ps5/map_pan.h
+new file mode 100644
+index 0000000..58be404
+--- /dev/null
++++ b/src/platform/ps5/map_pan.h
+@@ -0,0 +1,55 @@
++#ifndef FALLOUT_PS5_MAP_PAN_H
++#define FALLOUT_PS5_MAP_PAN_H
++
++#include <cmath>
++#include <cstdint>
++
++namespace fallout::ps5 {
++
++struct MapPanStep {
++    int x = 0;
++    int y = 0;
++};
++
++class MapPan {
++public:
++    void sample(int x, int y)
++    {
++        const double ax = std::abs(static_cast<double>(x));
++        const double ay = std::abs(static_cast<double>(y));
++        constexpr double deadzone = 8192; // One quarter of the signed SDL axis range.
++        if (ax * ax + ay * ay <= deadzone * deadzone) {
++            armed_ = true;
++            direction_ = {};
++            repeating_ = false;
++        } else if (armed_) {
++            constexpr double sector = 0.414213562373095; // tan(22.5 degrees).
++            direction_ = { ax >= ay * sector ? (x < 0 ? -1 : 1) : 0,
++                ay >= ax * sector ? (y < 0 ? -1 : 1) : 0 };
++        }
++    }
++
++    MapPanStep step(std::uint32_t now)
++    {
++        constexpr std::uint32_t repeatMs = 100;
++        if ((direction_.x == 0 && direction_.y == 0)
++            || (repeating_ && now - lastStep_ < repeatMs)) {
++            return {};
++        }
++
++        // Emit at most one step after a stall; never catch up work missed in a menu.
++        lastStep_ = now;
++        repeating_ = true;
++        return direction_;
++    }
++
++private:
++    MapPanStep direction_;
++    std::uint32_t lastStep_ = 0;
++    bool armed_ = false;
++    bool repeating_ = false;
++};
++
++} // namespace fallout::ps5
++
++#endif
+\ No newline at end of file

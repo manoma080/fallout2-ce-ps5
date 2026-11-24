@@ -1,0 +1,360 @@
+diff --git a/ps5/README.md b/ps5/README.md
+index 03ae0d6..39767fb 100644
+--- a/ps5/README.md
++++ b/ps5/README.md
+@@ -45,9 +45,11 @@ Image ID `sha256:6b8bf9d8a282e58200cf80d0e8474ddfb4debf38204054b9c9de57c63315f37
+ 
+ ### Native text dialog
+ 
+-- The PS5 system on-screen keyboard opens only when editing a manual save description (29 bytes) or a character name (11 bytes). Existing text is prefilled; only printable ASCII is kept to match the legacy fields. Accepting a blank description is allowed; accepting a blank name does not replace the old name. Cancel never applies the edit. If the system dialog cannot open, the original CE Done/Cancel dialog remains usable without native typing.
+-- `bash ps5/test-text-dialog.sh` exercises the production adapter on Linux with fake Sony exports and real SDL event handling. `bash ps5/test-keyboard-link.sh` inspects the PS5 PIE for the two editor call sites, native IME imports, and absence of physical/SDL keyboard startup and polling.
+-- Console validation is still required: edit and accept a name, then reopen and cancel; save with a distinct description, cancel an overwrite, and verify the original description and save survive a full quit/relaunch. Check that closing the modal does not click or trigger a shortcut in the game.
++- Manual save descriptions (29 bytes) and character names (11 bytes) still open the PS5 system on-screen keyboard as before. Existing text is prefilled; only printable ASCII is kept to match the legacy fields. Accepting a blank description is allowed; accepting a blank name does not replace the old name. Cancel never applies the edit. If the system dialog cannot open, the original CE Done/Cancel dialog remains usable without native typing.
++- In the shared character save (`.GCD`) and print/export (`.TXT`) picker, click the filename field or **Edit** with Cross to open the system keyboard. The picker does not open it automatically. Enter a basename of 1–8 DOS characters, without an extension; the game adds `.GCD` or `.TXT` after confirmation. Cancel, invalid input, or an unavailable system dialog leaves the current filename and list intact. Confirm with Done/Square or use the list and its existing double-click behavior. Overwrite confirmation is unchanged.
++- External keyboard presence is **unknown** in this title. The pinned SDK has no validated presence query at this seam, and the previous SDL keyboard initialization could crash. The filename field therefore requires explicit opt-in to IME regardless of what is connected; the title does not initialize, poll, or claim to support direct USB/Bluetooth keyboard input.
++- `bash ps5/test-text-dialog.sh` exercises the production adapter on Linux with fake Sony exports and real SDL event handling. `bash ps5/test-keyboard-link.sh` inspects the PS5 PIE for the three editor call sites, native IME imports, and absence of physical/SDL keyboard startup and polling.
++- Console validation is still required: edit and accept a name, then reopen and cancel; save with a distinct description, cancel an overwrite, and verify the original description and save survive a full quit/relaunch. Try both `.GCD` and `.TXT`, including cancel, selection from the list, and overwrite confirmation. Check that closing the modal does not click or trigger a shortcut in the game.
+ 
+ ### Core
+ 
+diff --git a/ps5/test-keyboard-link.sh b/ps5/test-keyboard-link.sh
+index a844330..64524c8 100644
+--- a/ps5/test-keyboard-link.sh
++++ b/ps5/test-keyboard-link.sh
+@@ -35,7 +35,7 @@ for fn in Init GetStatus GetResult Term Abort; do
+     grep -E -q " UND +sceImeDialog${fn}$" <<< "$symbols"
+ done
+ grep -q 'requestTextDialog' <<< "$symbols"
+-# Verify calls are wired into both editors, not into process/video startup.
++# Verify only the three editor paths can reach the native adapter.
+ objdump -dC "$pie" | awk '
+     /^[[:xdigit:]]+ </ { caller = $0 }
+     /call.*<fallout::ps5::requestTextDialog\(/ {
+@@ -43,7 +43,11 @@ objdump -dC "$pie" | awk '
+         else if (caller ~ /fallout::showInputDialog\(/) name++
+         else unexpected++
+     }
+-    END { if (save != 1 || name != 1 || unexpected) exit 1 }
++    /call.*<fallout::ps5::requestSaveFileBasename\(/ {
++        if (caller ~ /fallout::showSaveFileDialog\(/) filename++
++        else unexpected++
++    }
++    END { if (save != 1 || name != 1 || filename != 1 || unexpected) exit 1 }
+ '
+ (( failed == 0 ))
+ echo 'PS5 keyboard link regression passed (on-demand IME linked; physical/SDL keyboard absent; remote, pad, VideoOut and AudioOut retained)'
+diff --git a/ps5/tests/text_dialog_test.cc b/ps5/tests/text_dialog_test.cc
+index 0c36e2a..a79e411 100644
+--- a/ps5/tests/text_dialog_test.cc
++++ b/ps5/tests/text_dialog_test.cc
+@@ -66,7 +66,7 @@ extern "C" int sceImeDialogGetResult(ime::Result* result)
+     calls += 'R';
+     result->outcome = outcome;
+     // Deliberately emulate a result with no terminator inside the field.
+-    assert(output.size() <= limit);
++    assert(output.size() <= limit || (limit == 8 && output.size() == limit + 1));
+     std::memcpy(buffer, output.data(), output.size() * sizeof(*buffer));
+     if (output.size() < limit) buffer[output.size()] = 0;
+     return resultRc;
+@@ -142,6 +142,38 @@ int main()
+     assert(calls == "UIATP" && SDL_HasEvent(SDL_QUIT));
+     SDL_FlushEvent(SDL_QUIT);
+ 
++    char filename[13] = "DEFAULT";
++    reset();
++    output = u"BAD/NAME";
++    assert(requestSaveFileBasename(filename) == TextDialogResult::Invalid);
++    assert(calls == "UISRTP" && seed == u"DEFAULT" && title == u"Filename (no extension)" && limit == 8);
++    assert(std::strcmp(filename, "DEFAULT") == 0);
++
++    for (auto invalid : { u"", u"..", u"A.B", u"A\\B", u"C:NAME", u"123456789", u"A B", u"A\u00e9B", u"A\nB" }) {
++        reset();
++        output = invalid;
++        assert(requestSaveFileBasename(filename) == TextDialogResult::Invalid);
++        assert(std::strcmp(filename, "DEFAULT") == 0);
++    }
++    assert(!isSaveFileBasename("123456789"));
++    assert(!isSaveFileBasename("../BAD"));
++
++    reset();
++    output = u"Wrong";
++    outcome = ime::Canceled;
++    assert(requestSaveFileBasename(filename) == TextDialogResult::Canceled);
++    assert(std::strcmp(filename, "DEFAULT") == 0);
++
++    reset();
++    initRc = -1;
++    assert(requestSaveFileBasename(filename) == TextDialogResult::Unavailable);
++    assert(std::strcmp(filename, "DEFAULT") == 0);
++
++    reset();
++    output = u"Vault-13";
++    assert(requestSaveFileBasename(filename) == TextDialogResult::Accepted);
++    assert(calls == "UISRTP" && std::strcmp(filename, "Vault-13") == 0);
++
+     reset();
+     termRc = -1;
+     output = u"Wrong";
+diff --git a/src/dbox.cc b/src/dbox.cc
+index f4f6db3..f33681c 100644
+--- a/src/dbox.cc
++++ b/src/dbox.cc
+@@ -47,6 +47,9 @@ namespace {
+             constexpr int scrollDownArrow = 504; // Down arrow click
+             constexpr int scrollUp = 505; // Up arrow hold
+             constexpr int scrollUpArrow = 506; // Up arrow click
++#ifdef FALLOUT_PS5
++            constexpr int editFilename = 507;
++#endif
+         } // namespace btnId
+ 
+         int createRedButton(int windowId, Point pos, int buttonId, const FrmImage& upFrm, const FrmImage& downFrm)
+@@ -537,6 +540,7 @@ const char* showInputDialog(const char* currentInput, int windowX, int windowY,
+             editableText = name;
+             return 0;
+         case ps5::TextDialogResult::Canceled:
++        case ps5::TextDialogResult::Invalid:
+             return -1;
+         case ps5::TextDialogResult::Unavailable:
+             break;
+@@ -988,16 +992,32 @@ int showSaveFileDialog(char* title, char** fileList, char* dest, int fileListLen
+ 
+         pch++;
+     }
+-    dest[fileNameLength] = '\0';
+-
+     char fileNameCopy[32];
+-    strncpy(fileNameCopy, dest, 32);
++    memcpy(fileNameCopy, dest, fileNameLength);
++    fileNameCopy[fileNameLength] = '\0';
++#ifndef FALLOUT_PS5
++    dest[fileNameLength] = '\0';
++#endif
+ 
+     size_t fileNameCopyLength = strlen(fileNameCopy);
+     fileNameCopy[fileNameCopyLength + 1] = '\0';
+     fileNameCopy[fileNameCopyLength] = ' ';
+ 
+-    unsigned char* fileNameBufferPtr = ctx.windowBuffer + bgWidth * 190 + 57;
++    constexpr int nameX = 57;
++    constexpr int nameY = 190;
++    unsigned char* fileNameBufferPtr = ctx.windowBuffer + bgWidth * nameY + nameX;
++#ifdef FALLOUT_PS5
++    // Presence is unknown with SDL's physical keyboard backend disabled.
++    // Open IME only on purpose, not when the user opens or browses the picker.
++    constexpr int nameRight = file::list.x + file::list.width;
++    if (buttonCreate(ctx.window.get(), nameX, nameY, nameRight - nameX, cursorHeight,
++            -1, -1, -1, btnId::editFilename, nullptr, nullptr, nullptr, BUTTON_FLAG_NONE) != -1) {
++        constexpr auto editLabel = "Edit";
++        const int labelWidth = fontGetStringWidth(editLabel);
++        fontDrawText(ctx.windowBuffer + bgWidth * nameY + nameRight - labelWidth,
++            editLabel, labelWidth, bgWidth, COLOR_DARK_YELLOW);
++    }
++#endif
+ 
+     bufferFill(fileNameBufferPtr, fontGetStringWidth(fileNameCopy), cursorHeight, bgWidth, Color(100));
+     fontDrawText(fileNameBufferPtr, fileNameCopy, bgWidth, bgWidth, COLOR_GREEN);
+@@ -1024,6 +1044,26 @@ int showSaveFileDialog(char* title, char** fileList, char* dest, int fileListLen
+ 
+         convertMouseWheelToArrowKey(&keyCode);
+ 
++#ifdef FALLOUT_PS5
++        if (keyCode == btnId::editFilename) {
++            char basename[ps5::kSaveFileBasenameLimit + 1] {};
++            // Do not turn a longer list entry into a different filename.
++            if (fileNameCopyLength <= ps5::kSaveFileBasenameLimit) {
++                memcpy(basename, fileNameCopy, fileNameCopyLength);
++            }
++            if (ps5::requestSaveFileBasename(basename) == ps5::TextDialogResult::Accepted) {
++                bufferFill(fileNameBufferPtr, fontGetStringWidth(fileNameCopy), cursorHeight, bgWidth, Color(100));
++                fileNameCopyLength = strlen(basename);
++                memcpy(fileNameCopy, basename, fileNameCopyLength);
++                fileNameCopy[fileNameCopyLength] = ' ';
++                fileNameCopy[fileNameCopyLength + 1] = '\0';
++                fontDrawText(fileNameBufferPtr, fileNameCopy, bgWidth, bgWidth, COLOR_GREEN);
++                windowRefresh(ctx.window.get());
++            }
++            // Even an unavailable/canceled IME leaves list and Done/Cancel usable.
++            doubleClickSelectedFileIndex = -2;
++        } else
++#endif
+         if (keyCode == btnId::done) {
+             rc = 0;
+         } else if (keyCode == KEY_RETURN) {
+@@ -1060,16 +1100,22 @@ int showSaveFileDialog(char* title, char** fileList, char* dest, int fileListLen
+                 selectedFileIndex = selectedLine;
+                 if (selectedFileIndex == doubleClickSelectedFileIndex) {
+                     soundPlayFile("ib1p1xx1");
+-                    strncpy(dest, fileList[selectedFileIndex + pageOffset], 16);
++#ifdef FALLOUT_PS5
++                    // Validate before copying to the caller, even on list double-click.
++                    char* selectedName = fileNameCopy;
++#else
++                    char* selectedName = dest;
++#endif
++                    strncpy(selectedName, fileList[selectedFileIndex + pageOffset], 16);
+ 
+                     int index;
+                     for (index = 0; index < 12; index++) {
+-                        if (dest[index] == '.' || dest[index] == '\0') {
++                        if (selectedName[index] == '.' || selectedName[index] == '\0') {
+                             break;
+                         }
+                     }
+ 
+-                    dest[index] = '\0';
++                    selectedName[index] = '\0';
+                     rc = 2;
+                 } else {
+                     doubleClickSelectedFileIndex = selectedFileIndex;
+@@ -1145,6 +1191,19 @@ int showSaveFileDialog(char* title, char** fileList, char* dest, int fileListLen
+ 
+     endTextInput();
+ 
++#ifdef FALLOUT_PS5
++    if (rc == 0 || rc == 2) {
++        if (rc == 0) {
++            fileNameCopy[fileNameCopyLength] = '\0';
++        }
++        if (ps5::isSaveFileBasename(fileNameCopy)) {
++            strcpy(dest, fileNameCopy);
++            rc = 0;
++        } else {
++            rc = 1;
++        }
++    }
++#else
+     if (rc == 0) {
+         if (fileNameCopyLength != 0) {
+             fileNameCopy[fileNameCopyLength] = '\0';
+@@ -1157,6 +1216,7 @@ int showSaveFileDialog(char* title, char** fileList, char* dest, int fileListLen
+             rc = 0;
+         }
+     }
++#endif
+ 
+     messageListFree(&ctx.messageList);
+ 
+diff --git a/src/loadsave.cc b/src/loadsave.cc
+index 30ad937..deacad7 100644
+--- a/src/loadsave.cc
++++ b/src/loadsave.cc
+@@ -2728,6 +2728,7 @@ static int _GetComment(int slot)
+         case ps5::TextDialogResult::Accepted:
+             return 0;
+         case ps5::TextDialogResult::Canceled:
++        case ps5::TextDialogResult::Invalid:
+             return -1;
+         case ps5::TextDialogResult::Unavailable:
+             break; // Keep Done/Cancel usable if the system dialog cannot open.
+diff --git a/src/platform/ps5/text_dialog.cc b/src/platform/ps5/text_dialog.cc
+index 18cb3ae..7262c78 100644
+--- a/src/platform/ps5/text_dialog.cc
++++ b/src/platform/ps5/text_dialog.cc
+@@ -2,6 +2,8 @@
+ 
+ #include <SDL.h>
+ 
++#include <cstring>
++
+ #include "debug.h"
+ #include "platform/ps5/controller.h"
+ #include "platform/ps5/ime_dialog_abi.h"
+@@ -35,9 +37,14 @@ bool isLegacyText(char16_t ch)
+     return ch >= u' ' && ch <= u'~';
+ }
+ 
+-} // namespace
++bool isBasenameCharacter(char16_t ch)
++{
++    return (ch >= u'A' && ch <= u'Z') || (ch >= u'a' && ch <= u'z') || (ch >= u'0' && ch <= u'9')
++        // The engine's DOS filename punctuation, without path separators or dots.
++        || (isLegacyText(ch) && std::strchr("#@!$`'~^&()-_=[]{}", ch) != nullptr);
++}
+ 
+-TextDialogResult requestTextDialog(const char16_t* title, char* text, std::size_t capacity)
++TextDialogResult requestTextDialogImpl(const char16_t* title, char* text, std::size_t capacity, bool basename)
+ {
+     if (active || title == nullptr || text == nullptr || capacity < 2 || capacity > sizeof(inputBuffer) / sizeof(inputBuffer[0])) {
+         return TextDialogResult::Unavailable;
+@@ -85,6 +92,7 @@ TextDialogResult requestTextDialog(const char16_t* title, char* text, std::size_
+         }
+     }
+     inputBuffer[length] = 0;
++    inputBuffer[capacity - 1] = 0;
+     params.title = titleBuffer;
+     params.inputTextBuffer = inputBuffer;
+     params.maxTextLength = static_cast<std::uint32_t>(capacity - 1);
+@@ -137,6 +145,19 @@ TextDialogResult requestTextDialog(const char16_t* title, char* text, std::size_
+         return TextDialogResult::Canceled;
+     }
+ 
++    if (basename) {
++        // Reject the whole edit; never turn a path or a Unicode name into a
++        // different, potentially existing filename by deleting characters.
++        if (inputBuffer[0] == 0 || inputBuffer[capacity - 1] != 0) {
++            return TextDialogResult::Invalid;
++        }
++        for (std::size_t i = 0; i < capacity - 1 && inputBuffer[i] != 0; ++i) {
++            if (!isBasenameCharacter(inputBuffer[i])) {
++                return TextDialogResult::Invalid;
++            }
++        }
++    }
++
+     length = 0;
+     for (std::size_t i = 0; i < capacity - 1 && inputBuffer[i] != 0; ++i) {
+         if (isLegacyText(inputBuffer[i])) {
+@@ -147,4 +168,29 @@ TextDialogResult requestTextDialog(const char16_t* title, char* text, std::size_
+     return TextDialogResult::Accepted;
+ }
+ 
++} // namespace
++
++TextDialogResult requestTextDialog(const char16_t* title, char* text, std::size_t capacity)
++{
++    return requestTextDialogImpl(title, text, capacity, false);
++}
++
++bool isSaveFileBasename(const char* text)
++{
++    for (std::size_t i = 0; i <= kSaveFileBasenameLimit; ++i) {
++        if (text[i] == 0) {
++            return i != 0;
++        }
++        if (!isBasenameCharacter(static_cast<unsigned char>(text[i]))) {
++            return false;
++        }
++    }
++    return false;
++}
++
++TextDialogResult requestSaveFileBasename(char* text)
++{
++    return requestTextDialogImpl(u"Filename (no extension)", text, kSaveFileBasenameLimit + 1, true);
++}
++
+ } // namespace fallout::ps5
+diff --git a/src/platform/ps5/text_dialog.h b/src/platform/ps5/text_dialog.h
+index 5a654f0..f3e78cc 100644
+--- a/src/platform/ps5/text_dialog.h
++++ b/src/platform/ps5/text_dialog.h
+@@ -9,12 +9,18 @@ enum class TextDialogResult {
+     Accepted,
+     Canceled,
+     Unavailable,
++    Invalid,
+ };
+ 
+ // Main-thread only. capacity includes the terminator. Text is replaced only
+ // on Accepted. Unavailable means the system dialog never opened.
+ TextDialogResult requestTextDialog(const char16_t* title, char* text, std::size_t capacity);
+ 
++// Shared .GCD/.TXT picker. No extension; the game adds it after confirmation.
++inline constexpr std::size_t kSaveFileBasenameLimit = 8;
++bool isSaveFileBasename(const char* text);
++TextDialogResult requestSaveFileBasename(char* text); // At least 9 bytes.
++
+ } // namespace fallout::ps5
+ 
+ #endif

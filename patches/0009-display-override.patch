@@ -1,0 +1,352 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index ece98f4..b435c16 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -475,6 +475,7 @@ if(PS5)
+     target_sources(${EXECUTABLE_NAME} PRIVATE "src/platform/ps5/startup.cc")
+     target_sources(${EXECUTABLE_NAME} PRIVATE "src/platform/ps5/controller.cc")
+     target_sources(${EXECUTABLE_NAME} PRIVATE "src/platform/ps5/text_dialog.cc")
++    target_sources(${EXECUTABLE_NAME} PRIVATE "src/platform/ps5/display_override.cc")
+     target_include_directories(${EXECUTABLE_NAME} PRIVATE "src")
+ elseif((NOT ${CMAKE_SYSTEM_NAME} MATCHES "Emscripten"))
+     if(FALLOUT_VENDORED)
+diff --git a/ps5/README.md b/ps5/README.md
+index 39767fb..5c20cb2 100644
+--- a/ps5/README.md
++++ b/ps5/README.md
+@@ -51,6 +51,21 @@ Image ID `sha256:6b8bf9d8a282e58200cf80d0e8474ddfb4debf38204054b9c9de57c63315f37
+ - `bash ps5/test-text-dialog.sh` exercises the production adapter on Linux with fake Sony exports and real SDL event handling. `bash ps5/test-keyboard-link.sh` inspects the PS5 PIE for the three editor call sites, native IME imports, and absence of physical/SDL keyboard startup and polling.
+ - Console validation is still required: edit and accept a name, then reopen and cancel; save with a distinct description, cancel an overwrite, and verify the original description and save survive a full quit/relaunch. Try both `.GCD` and `.TXT`, including cancel, selection from the list, and overwrite confirmation. Check that closing the modal does not click or trigger a shortcut in the game.
+ 
++### Display override (optional)
++
++The title reads `/app0/fallout2/display-override.cfg` at video startup. In the prior FTP-tested title layout this is `fallout2/display-override.cfg` beside `master.dat` and `critter.dat` under `/data/homebrew/PPSA99742/`. Use a small plain-text file containing only:
++
++```ini
++[screen]
++resolution_x=1920
++resolution_y=1080
++scale=1
++```
++
++The three lowercase keys are required exactly once. Blank lines, spaces/tabs, CRLF, and `#` or `;` comments are allowed. Values are decimal integers; the requested size cannot exceed 1920×1080, scale must be 1–4, and dividing both dimensions by scale must leave at least 640×480 logical pixels. A missing or invalid file leaves normal settings in effect; no values are copied into `/download0/fallout2/fallout2.cfg`. Remove the override and relaunch to restore the normal display settings. Saves and all other settings are unaffected. The optional file is not in the title ZIP.
++
++`bash ps5/test-display-override.sh` exercises the real PS5-conditional video initialization with host SDL2's dummy video driver. On hardware, check the `display override` and `display logical=... window=... renderer_output=...` startup lines after relaunch. Check widescreen **in gameplay**, controller pointer alignment, and UI legibility; intro/menu art may still show bars. The override changes CE's framebuffer, not the console's HDMI mode.
++
+ ### Core
+ 
+ - `bash ps5/test-startup.sh` runs the Linux storage regression with dummy archives and an unrelated working directory. It rejects any call to `chdir` or `getcwd` and checks archive/loose/music resolution, state-only save enumeration, compressed save data, and config replacement/readback. It requires host SDL2 and zlib development files, Python 3 and a C++17 toolchain.
+diff --git a/ps5/test-display-override.sh b/ps5/test-display-override.sh
+new file mode 100644
+index 0000000..c6b93f3
+--- /dev/null
++++ b/ps5/test-display-override.sh
+@@ -0,0 +1,72 @@
++#!/usr/bin/env bash
++set -euo pipefail
++cd -- "$(dirname -- "$0")/.."
++tmp=$(mktemp -d)
++trap 'rm -rf -- "$tmp"' EXIT
++mkdir -p "$tmp/assets" "$tmp/state" "$tmp/decoy"
++printf x >"$tmp/assets/master.dat"
++printf y >"$tmp/assets/critter.dat"
++printf '[screen]\nresolution_x=800\nresolution_y=600\nscale=1\n' >"$tmp/state/fallout2.cfg"
++cp "$tmp/state/fallout2.cfg" "$tmp/expected.cfg"
++read -ra sdl_cflags <<< "${SDL2_CFLAGS:-$(pkg-config --cflags sdl2)}"
++read -ra sdl_libs <<< "${SDL2_LIBS:-$(pkg-config --libs sdl2)}"
++# Compile the real game video startup with the SDL software backend on a dummy desktop.
++"${CXX:-c++}" -std=c++17 -DFALLOUT_PS5 -ffunction-sections -fdata-sections \
++    -Isrc "${sdl_cflags[@]}" ps5/tests/display_override_test.cc src/svga.cc src/draw.cc \
++    src/fps_limiter.cc src/platform/ps5/startup.cc src/platform/ps5/display_override.cc "${sdl_libs[@]}" \
++    -Wl,--gc-sections -o "$tmp/test"
++cd "$tmp/decoy"
++printf '[screen]\nresolution_x=1920\nresolution_y=1080\nscale=1\n' > display-override.cfg
++cp display-override.cfg "$tmp/state/display-override.cfg"
++override="$tmp/assets/display-override.cfg"
++run() {
++    if ! SDL_VIDEODRIVER=dummy "$tmp/test" "$tmp/assets" "$tmp/state" "$1" "$2" 2>"$tmp/log"; then
++        cat "$tmp/log" >&2
++        return 1
++    fi
++    grep -Eq "display logical=${1}x${2} window=[1-9][0-9]*x[1-9][0-9]* renderer_output=[1-9][0-9]*x[1-9][0-9]*$" "$tmp/log"
++    cmp "$tmp/expected.cfg" "$tmp/state/fallout2.cfg"
++}
++invalid() {
++    run 800 600
++    grep -Fq 'ignoring invalid display override' "$tmp/log"
++}
++run 800 600 # Missing; do not consult state or cwd.
++! grep -Fq 'display override' "$tmp/log"
++cp display-override.cfg "$override"
++run 1920 1080
++cmp display-override.cfg "$override"
++printf '# example\r\n [screen] \r\nresolution_x = 1600 ; comment\r\nresolution_y = 1000\r\nscale = 2' >"$override"
++run 800 500
++
++for values in '1921 1080 1' '1920 1081 1' '639 480 1' '640 479 1' \
++    '1280 959 2' '1919 1080 4' '1920 1080 0' '1920 1080 5' \
++    '99999999999999999999999 1080 1' '1920px 1080 1' '1920 1080 -1'; do
++    read -r x y scale <<< "$values"
++    printf '[screen]\nresolution_x=%s\nresolution_y=%s\nscale=%s\n' "$x" "$y" "$scale" >"$override"
++    invalid
++done
++printf '[screen]\nresolution_x=1920\nresolution_y=1080\n' >"$override"
++invalid
++cp display-override.cfg "$override"
++printf 'scale=1\n' >>"$override"
++invalid
++cp display-override.cfg "$override"
++printf '[preferences]\nmusic_volume=0\n' >>"$override"
++invalid
++cp display-override.cfg "$override"
++printf '\0' >>"$override"
++invalid
++cp display-override.cfg "$override"
++printf '%1024s' '' >>"$override"
++invalid
++rm "$override"
++mkdir "$override"
++invalid
++rmdir "$override"
++mkfifo "$override"
++invalid
++rm "$override"
++run 800 600
++! grep -Fq 'display override' "$tmp/log"
++echo 'PS5 display override and SDL software renderer tests passed'
+diff --git a/ps5/tests/display_override_test.cc b/ps5/tests/display_override_test.cc
+new file mode 100644
+index 0000000..a400139
+--- /dev/null
++++ b/ps5/tests/display_override_test.cc
+@@ -0,0 +1,51 @@
++#include <SDL.h>
++
++#include <cassert>
++#include <cstdlib>
++
++#include "game.h"
++#include "mouse.h"
++#include "platform/ps5/startup.h"
++#include "settings.h"
++#include "svga.h"
++#include "win32.h"
++
++namespace fallout {
++Settings settings;
++const char* gProgramWindowTitle = "Display override test";
++bool gProgramIsActive = true;
++WindowDrawingProc2* _mouse_blit_trans;
++WINDOWDRAWINGPROC _mouse_blit;
++}
++
++int main(int argc, char** argv)
++{
++    using namespace fallout;
++    assert(argc == 5);
++    assert(ps5InitializeStorage(argv[1], argv[2]));
++    assert(SDL_Init(SDL_INIT_VIDEO) == 0);
++    settings.screen.resolution_x = 800;
++    settings.screen.resolution_y = 600;
++    settings.screen.scale = 1;
++    assert(_GNW95_init_mode_ex(640, 480, 8) == 0);
++
++    int width = atoi(argv[3]);
++    int height = atoi(argv[4]);
++    assert(_scr_size.right + 1 == width && _scr_size.bottom + 1 == height);
++    assert(gSdlSurface->w == width && gSdlSurface->h == height);
++    int w, h;
++    assert(SDL_QueryTexture(gSdlTexture, nullptr, nullptr, &w, &h) == 0);
++    assert(w == width && h == height);
++    SDL_RenderGetLogicalSize(gSdlRenderer, &w, &h);
++    assert(w == width && h == height);
++    assert(settings.screen.resolution_x == 800 && settings.screen.resolution_y == 600 && settings.screen.scale == 1);
++    // The fullscreen dummy desktop is fixed regardless of the requested window size.
++    assert(SDL_GetRendererOutputSize(gSdlRenderer, &w, &h) == 0);
++    assert(w > 0 && h > 0);
++    SDL_FreeSurface(gSdlTextureSurface);
++    SDL_DestroyTexture(gSdlTexture);
++    SDL_DestroyRenderer(gSdlRenderer);
++    directDrawFree();
++    SDL_DestroyWindow(gSdlWindow);
++    SDL_Quit();
++}
+diff --git a/src/platform/ps5/display_override.cc b/src/platform/ps5/display_override.cc
+new file mode 100644
+index 0000000..b75a599
+--- /dev/null
++++ b/src/platform/ps5/display_override.cc
+@@ -0,0 +1,109 @@
++#include "display_override.h"
++
++#include <cerrno>
++#include <cstdio>
++#include <fcntl.h>
++#include <string_view>
++#include <sys/stat.h>
++#include <unistd.h>
++
++#include "startup.h"
++
++namespace fallout {
++namespace {
++
++std::string_view trim(std::string_view text)
++{
++    constexpr auto whitespace = " \t\r";
++    const auto start = text.find_first_not_of(whitespace);
++    if (start == std::string_view::npos) return {};
++    return text.substr(start, text.find_last_not_of(whitespace) - start + 1);
++}
++
++bool parseNumber(std::string_view text, int& result, int max)
++{
++    if (result != 0 || text.empty()) return false;
++    int value = 0;
++    for (const char ch : text) {
++        if (ch < '0' || ch > '9') return false;
++        value = value * 10 + (ch - '0');
++        if (value > max) return false;
++    }
++    result = value;
++    return value > 0;
++}
++
++bool parseDisplayOverride(std::string_view text, int& width, int& height, int& scale)
++{
++    if (text.find('\0') != std::string_view::npos) return false;
++    bool foundScreen = false;
++    while (!text.empty()) {
++        const auto end = text.find('\n');
++        auto line = text.substr(0, end);
++        text.remove_prefix(end == std::string_view::npos ? text.size() : end + 1);
++        line = trim(line.substr(0, line.find_first_of(";#")));
++        if (line.empty()) continue;
++        if (!foundScreen) {
++            if (line != "[screen]") return false;
++            foundScreen = true;
++            continue;
++        }
++        const auto equals = line.find('=');
++        if (equals == std::string_view::npos) return false;
++        const auto key = trim(line.substr(0, equals));
++        const auto value = trim(line.substr(equals + 1));
++        if (key == "resolution_x") {
++            if (!parseNumber(value, width, 1920)) return false;
++        } else if (key == "resolution_y") {
++            if (!parseNumber(value, height, 1080)) return false;
++        } else if (key == "scale") {
++            if (!parseNumber(value, scale, 4)) return false;
++        } else {
++            return false;
++        }
++    }
++    // Match the engine's integer division and minimum logical framebuffer.
++    return scale != 0 && width / scale >= 640 && height / scale >= 480;
++}
++
++} // namespace
++
++void ps5ApplyDisplayOverride(int& width, int& height, int& scale)
++{
++    if (ps5AssetRoot().empty()) return;
++    const std::string path = ps5AssetRoot() + "/display-override.cfg";
++    const int fd = open(path.c_str(), O_RDONLY | O_NONBLOCK);
++    if (fd < 0) {
++        if (errno != ENOENT) fprintf(stderr, "Fallout 2 CE: cannot open display override %s (errno=%d)\n", path.c_str(), errno);
++        return;
++    }
++
++    char bytes[1025]; // One extra byte detects a file over the 1 KiB limit.
++    size_t size = 0;
++    struct stat info;
++    bool ok = fstat(fd, &info) == 0 && S_ISREG(info.st_mode);
++    while (ok && size < sizeof(bytes)) {
++        const ssize_t count = read(fd, bytes + size, sizeof(bytes) - size);
++        if (count == 0) break;
++        if (count > 0) {
++            size += count;
++        } else if (errno != EINTR) {
++            ok = false;
++        }
++    }
++    close(fd);
++
++    int requestedWidth = 0, requestedHeight = 0, requestedScale = 0;
++    if (!ok || size == sizeof(bytes)
++        || !parseDisplayOverride({ bytes, size }, requestedWidth, requestedHeight, requestedScale)) {
++        fprintf(stderr, "Fallout 2 CE: ignoring invalid display override %s\n", path.c_str());
++        return;
++    }
++
++    width = requestedWidth;
++    height = requestedHeight;
++    scale = requestedScale;
++    fprintf(stderr, "Fallout 2 CE: display override %s: requested=%dx%d scale=%d\n", path.c_str(), width, height, scale);
++}
++
++} // namespace fallout
+diff --git a/src/platform/ps5/display_override.h b/src/platform/ps5/display_override.h
+new file mode 100644
+index 0000000..db0dda2
+--- /dev/null
++++ b/src/platform/ps5/display_override.h
+@@ -0,0 +1,11 @@
++#ifndef FALLOUT_PLATFORM_PS5_DISPLAY_OVERRIDE_H_
++#define FALLOUT_PLATFORM_PS5_DISPLAY_OVERRIDE_H_
++
++namespace fallout {
++
++// Replaces all three requested display values only if the asset override is valid.
++void ps5ApplyDisplayOverride(int& width, int& height, int& scale);
++
++} // namespace fallout
++
++#endif
+diff --git a/src/svga.cc b/src/svga.cc
+index c1210ed..32e1a4e 100644
+--- a/src/svga.cc
++++ b/src/svga.cc
+@@ -23,6 +23,10 @@
+ #include "window_manager.h"
+ #include "window_manager_private.h"
+ 
++#ifdef FALLOUT_PS5
++#include "platform/ps5/display_override.h"
++#endif
++
+ namespace fallout {
+ 
+ static bool createRenderer(int width, int height);
+@@ -113,6 +117,10 @@ int _GNW95_init_mode_ex(int width, int height, int bpp)
+     width = settings.screen.resolution_x;
+     height = settings.screen.resolution_y;
+     int scale = settings.screen.scale;
++#ifdef FALLOUT_PS5
++    // Select video dimensions without mutating the settings that get saved.
++    ps5ApplyDisplayOverride(width, height, scale);
++#endif
+ 
+     // Only allow scaling if resulting game resolution is >= 640x480
+     if ((width / scale) < 640 || (height / scale) < 480) {
+@@ -408,6 +416,20 @@ static bool createRenderer(int width, int height)
+         return false;
+     }
+ 
++#ifdef FALLOUT_PS5
++    int logicalWidth, logicalHeight, windowWidth, windowHeight;
++    int outputWidth, outputHeight;
++    SDL_RenderGetLogicalSize(gSdlRenderer, &logicalWidth, &logicalHeight);
++    SDL_GetWindowSize(gSdlWindow, &windowWidth, &windowHeight);
++    if (SDL_GetRendererOutputSize(gSdlRenderer, &outputWidth, &outputHeight) == 0) {
++        fprintf(stderr, "Fallout 2 CE: display logical=%dx%d window=%dx%d renderer_output=%dx%d\n",
++            logicalWidth, logicalHeight, windowWidth, windowHeight, outputWidth, outputHeight);
++    } else {
++        fprintf(stderr, "Fallout 2 CE: display logical=%dx%d window=%dx%d renderer_output=unavailable (%s)\n",
++            logicalWidth, logicalHeight, windowWidth, windowHeight, SDL_GetError());
++    }
++#endif
++
+     return true;
+ }
+ 
