@@ -1,0 +1,316 @@
+diff --git a/ps5/README.md b/ps5/README.md
+index 3b9013f..3a44024 100644
+--- a/ps5/README.md
++++ b/ps5/README.md
+@@ -41,7 +41,8 @@ Image ID `sha256:6b8bf9d8a282e58200cf80d0e8474ddfb4debf38204054b9c9de57c63315f37
+ - Left stick moves the pointer (radial deadzone, edge clamp); hold R3 for slower movement. Cross and Circle are left/right mouse buttons, including holds and drags.
+ - Circle doubles as Back/Cancel, mirroring jaca772's PS4 port: in the world and during combat it is the right mouse button (cursor-mode cycling, drags), but whenever a modal screen owns the screen it sends Escape instead - one action per press, never both. The decision uses the same `GameMode` flags the engine sets for those screens: pipboy, character sheet (editor), skilldex, automap, options, save/load, preferences, help, dialogue, use-item and the world map all close on Escape. Inventory, barter and loot keep the right mouse button because that is what cycles their cursor to "examine" (barter wins over its parent dialogue); close those with Square/Done or Options/Escape. The called-shot (VATS) window is a raw modal that sets no `GameMode`, so it is covered by a dedicated `combatCalledShotIsActive` flag. Like the reference, a plain view with no `GameMode` flag keeps the right button, so gameplay never receives Escape. One deliberate extension: before a game is loaded the main menu's own sub-screens (options, load, preferences, help) also get Back, because they handle Escape already; the main menu itself has no flag and stays a mouse screen. A physical mouse keeps its own right button in every screen.
+ - Right stick pans the local isometric map in eight directions during exploration and the player's combat turn, without moving the pointer. Holding it requests one step per eligible gameplay update; the engine's shared 33 ms scroll cooldown and normal map bounds still apply. Edge scrolling takes priority. Menus, dialogue, world map and automap do not use this control. Let the stick return to center to rearm it after focus loss or pad disconnect.
+-- One press per hold: Square = Enter, Triangle = inventory, L1 = character, R1 = Pip-Boy, Options = Escape, D-pad = arrow keys, touchpad click = Space. Shortcuts have the same meaning as their keys in the current CE screen. No touch-surface gestures or multiplayer pad routing.
++- One press per hold: Square = Enter, Triangle = inventory, L1 = character, R1 = Pip-Boy, Options = Escape, D-pad = arrow keys, touchpad click = Space, L2 = Tab (map), R2 = S (Skilldex). Shortcuts have the same meaning as their keys in the current CE screen. No touch-surface gestures or multiplayer pad routing.
++- L2 and R2 are the analog triggers used as buttons: SDL reports each trigger on an axis that rests at the low end, and the pad treats it as pressed once it passes a quarter-travel threshold (`ps5::TriggerThreshold` in `src/platform/ps5/pad.h`). They enter the same edge/dispatch path as the face buttons, so a held trigger opens the automap or the Skilldex once and a release-then-press opens it again. They are ignored wherever the other shortcuts are ignored (shortcut pump off, pad suspended, pad not physically connected) and cannot interfere with Circle-as-Back: in a modal, Circle still sends exactly one Escape. `ps5/test-controller.sh` covers the threshold, one emission per press, no repeat while held, release-then-press re-emission, the disabled path, reconnect baseline and the Circle interaction.
+ - `bash ps5/test-controller.sh` runs the portable model and CE input seam on Linux with SDL2 development headers and a host C++17 compiler. It uses a virtual SDL game controller, a stand-in for the native physical-connection flag, and test doubles for gameplay state and the map scroll destination. `ps5/build.sh` applies the controller SDL patch automatically if a previously prepared SDL source cache still has only the base patches.
+ - On hardware, check main-menu clicks, an inventory drag, held right click, shortcuts in game and menus, all four screen edges, and unplug/reconnect while holding a click or shortcut. Release and press again after reconnect; the held input should not reactivate by itself. Square can test skipping movies.
+ 
+diff --git a/ps5/stage.sh b/ps5/stage.sh
+index a35a4a7..3a5c67e 100644
+--- a/ps5/stage.sh
++++ b/ps5/stage.sh
+@@ -9,15 +9,23 @@ input="$ps5/build/engine/fallout2-ce"
+ output=${1:-"$ps5/dist"}
+ param="$ps5/sce_sys/param.json"
+ icon="$ps5/sce_sys/icon0.png"
+-python3 - "$icon" <<'PY'
++# The launcher artwork is user-supplied generated art, pinned by SHA-256 so a
++# staged title can be proven to carry exactly that file.
++icon_sha256=6a5a5e1ac888a48832051b3158795c1f590bd5be3bc8a8d13c9c541e4b2c27e0
++python3 - "$icon" "$icon_sha256" <<'PY'
+ from pathlib import Path
++import hashlib
+ import struct
+ import sys
+ 
+ data = Path(sys.argv[1]).read_bytes()
+-if (len(data) < 24 or data[:16] != b'\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR'
++if (len(data) < 26 or data[:16] != b'\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR'
+         or struct.unpack_from('>II', data, 16) != (512, 512)):
+     raise SystemExit('sce_sys/icon0.png must be a 512x512 PNG')
++if data[24:26] != b'\x08\x02':
++    raise SystemExit('sce_sys/icon0.png must be an 8-bit RGB PNG')
++if hashlib.sha256(data).hexdigest() != sys.argv[2]:
++    raise SystemExit('sce_sys/icon0.png is not the pinned launcher artwork')
+ PY
+ title=$(python3 -c 'import json,re,sys; v=json.load(open(sys.argv[1])); t=v["titleId"]; assert re.fullmatch(r"PPSA[0-9]{5}", t) and re.fullmatch(r"UP9000-"+t+r"_00-[A-Z0-9]{16}", v["contentId"]); print(t)' "$param")
+ app="$output/$title"
+@@ -54,6 +62,9 @@ cp "$param" "$stage/sce_sys/"
+ # Default display policy: 960x540 logical upscaled 2x on the fixed 1080p panel.
+ cp "$ps5/display-override.cfg" "$stage/fallout2/"
+ cp "$icon" "$stage/sce_sys/"
++# The staged title must carry the pinned artwork byte-for-byte.
++[[ $(sha256sum "$stage/sce_sys/icon0.png" | cut -d' ' -f1) == "$icon_sha256" ]] \
++    || { echo 'staged sce_sys/icon0.png does not match the pinned artwork' >&2; exit 1; }
+ cp "$ps5/../LICENSE.md" "$stage/licenses/Fallout2-CE.txt"
+ cp "$ps5/LICENSE.OpenRCT2-PS5" "$stage/licenses/OpenRCT2-PS5.txt"
+ cp "$native/LICENSE" "$stage/licenses/PS5_Vulkan.txt"
+diff --git a/ps5/tests/controller_test.cc b/ps5/tests/controller_test.cc
+index be5b3d6..4f66a30 100644
+--- a/ps5/tests/controller_test.cc
++++ b/ps5/tests/controller_test.cc
+@@ -661,13 +661,184 @@ static void testCircleBack()
+     SDL_Quit();
+ }
+ 
++static void testTriggerModel()
++{
++    // The analog triggers are buttons: below the quarter-travel threshold they
++    // produce nothing, and each axis drives only its own bit.
++    assert(ps5::triggerButton(-32768, ps5::L2) == 0);
++    assert(ps5::triggerButton(0, ps5::L2) == 0);
++    assert(ps5::triggerButton(ps5::TriggerThreshold, ps5::L2) == 0);
++    assert(ps5::triggerButton(ps5::TriggerThreshold + 1, ps5::L2) == ps5::L2);
++    assert(ps5::triggerButton(32767, ps5::L2) == ps5::L2);
++    assert(ps5::triggerButton(-32768, ps5::R2) == 0);
++    assert(ps5::triggerButton(ps5::TriggerThreshold, ps5::R2) == 0);
++    assert(ps5::triggerButton(ps5::TriggerThreshold + 1, ps5::R2) == ps5::R2);
++    assert(ps5::triggerButton(32767, ps5::R2) == ps5::R2);
++    assert(ps5::L2 != ps5::R2);
++
++    // The pad's own edge logic gives them the same one-press-per-hold shape as
++    // a face button: a rising edge once, silence while held, a release after.
++    ps5::Pad pad(640, 480);
++    pad.update({true}, 0);
++    auto frame = pad.update({true, 0, 0, ps5::L2}, 0.05);
++    assert(frame.pressed == ps5::L2 && frame.released == 0);
++    frame = pad.update({true, 0, 0, ps5::L2}, 0.05);
++    assert(frame.pressed == 0 && frame.released == 0);
++    frame = pad.update({true, 0, 0, ps5::L2 | ps5::R2}, 0.05);
++    assert(frame.pressed == ps5::R2 && frame.released == 0);
++    frame = pad.update({true, 0, 0, 0}, 0.05);
++    assert(frame.pressed == 0 && (frame.released & (ps5::L2 | ps5::R2)) == (ps5::L2 | ps5::R2));
++}
++
++static void testTriggerShortcuts()
++{
++    assert(SDL_Init(SDL_INIT_VIDEO) == 0);
++    assert(directInputInit());
++
++    const int index = SDL_JoystickAttachVirtual(SDL_JOYSTICK_TYPE_GAMECONTROLLER,
++        SDL_CONTROLLER_AXIS_MAX, SDL_CONTROLLER_BUTTON_MAX, 0);
++    assert(index >= 0 && SDL_IsGameController(index));
++    SDL_Joystick* device = SDL_JoystickOpen(index);
++    assert(device != nullptr);
++
++    keys.clear();
++    auto read = []() {
++        MouseData mouse {};
++        assert(mouseDeviceGetData(&mouse));
++    };
++    // SDL normalises this backend's trigger axis to 0..32767 (released..full);
++    // a virtual joystick takes the raw -32768..32767 value, so map it here and
++    // check what the production poll will actually read.
++    SDL_GameController* probe = SDL_GameControllerOpen(index);
++    assert(probe != nullptr);
++    auto trigger = [&](SDL_GameControllerAxis id, int value) {
++        assert(SDL_JoystickSetVirtualAxis(device, id, 2 * value - 32768) == 0);
++        SDL_PumpEvents();
++        const int reported = SDL_GameControllerGetAxis(probe, id);
++        assert(reported >= value - 1 && reported <= value + 1 && "unexpected trigger axis mapping");
++    };
++    auto dispatch = [](bool enabled = true) {
++        SDL_PumpEvents();
++        ps5::controllerDispatchHotkeys(enabled, emit);
++    };
++    auto released = [&]() {
++        trigger(SDL_CONTROLLER_AXIS_TRIGGERLEFT, 0);
++        trigger(SDL_CONTROLLER_AXIS_TRIGGERRIGHT, 0);
++        dispatch();
++    };
++
++    read(); // Attach baseline.
++    released();
++    assert(keys.empty());
++
++    // Well below the threshold is still "not pressed"; past it is a press.
++    trigger(SDL_CONTROLLER_AXIS_TRIGGERLEFT, 4000);
++    dispatch();
++    read();
++    assert(keys.empty() && "a trigger below the threshold must not emit");
++
++    trigger(SDL_CONTROLLER_AXIS_TRIGGERLEFT, 20000);
++    dispatch();
++    assert((keys == std::vector<int>{KEY_TAB}) && "L2 must open the map");
++
++    // Held: repeated dispatch and pointer reads must not repeat the shortcut.
++    dispatch();
++    dispatch();
++    read();
++    read();
++    dispatch();
++    assert(keys.size() == 1);
++
++    // Release does not emit; a fresh press does.
++    trigger(SDL_CONTROLLER_AXIS_TRIGGERLEFT, 0);
++    dispatch();
++    read();
++    assert(keys.size() == 1);
++    trigger(SDL_CONTROLLER_AXIS_TRIGGERLEFT, 32767);
++    dispatch();
++    assert(keys.size() == 2 && keys.back() == KEY_TAB);
++
++    // R2 opens the Skilldex, on its own axis and its own key.
++    trigger(SDL_CONTROLLER_AXIS_TRIGGERRIGHT, 32767);
++    dispatch();
++    assert(keys.size() == 3 && keys.back() == KEY_LOWERCASE_S);
++    dispatch();
++    read();
++    assert(keys.size() == 3);
++
++    // Both triggers released, then pressed together: one emission each, in the
++    // same dispatch pass.
++    released();
++    assert(keys.size() == 3);
++    trigger(SDL_CONTROLLER_AXIS_TRIGGERLEFT, 32767);
++    trigger(SDL_CONTROLLER_AXIS_TRIGGERRIGHT, 32767);
++    dispatch();
++    assert(keys.size() == 5 && keys[3] == KEY_TAB && keys[4] == KEY_LOWERCASE_S);
++
++    // Ignored in exactly the contexts where the other shortcuts are ignored
++    // (the hotkey pump is disabled), and not deferred until it is enabled.
++    released();
++    keys.clear();
++    trigger(SDL_CONTROLLER_AXIS_TRIGGERLEFT, 32767);
++    dispatch(false);
++    dispatch();
++    read();
++    assert(keys.empty() && "a press while the shortcut pump is off must not fire later");
++
++    // A disconnected pad emits nothing, and a trigger already held at reconnect
++    // is a baseline, not a press.
++    released();
++    keys.clear();
++    physicalConnection = false;
++    trigger(SDL_CONTROLLER_AXIS_TRIGGERRIGHT, 32767);
++    dispatch();
++    read();
++    assert(keys.empty());
++    physicalConnection = true;
++    dispatch();
++    read();
++    assert(keys.empty());
++    trigger(SDL_CONTROLLER_AXIS_TRIGGERRIGHT, 0);
++    dispatch();
++    trigger(SDL_CONTROLLER_AXIS_TRIGGERRIGHT, 32767);
++    dispatch();
++    assert(keys.size() == 1 && keys.back() == KEY_LOWERCASE_S);
++
++    // No clash with Circle-as-Back: inside a modal Circle still emits exactly
++    // one Escape, L2 still emits its own Tab, and neither swallows the other.
++    released();
++    keys.clear();
++    GameMode::enterGameMode(GameMode::kPipboy);
++    trigger(SDL_CONTROLLER_AXIS_TRIGGERLEFT, 32767);
++    dispatch();
++    assert((keys == std::vector<int>{KEY_TAB}));
++    assert(SDL_JoystickSetVirtualButton(device, SDL_CONTROLLER_BUTTON_B, true) == 0);
++    dispatch();
++    assert((keys == std::vector<int>{KEY_TAB, KEY_ESCAPE}) && "Circle must still be Back");
++    dispatch();
++    read();
++    assert(keys.size() == 2);
++    assert(SDL_JoystickSetVirtualButton(device, SDL_CONTROLLER_BUTTON_B, false) == 0);
++    dispatch();
++    assert(keys.size() == 2);
++    GameMode::exitGameMode(GameMode::kPipboy);
++
++    SDL_GameControllerClose(probe);
++    assert(SDL_JoystickDetachVirtual(index) == 0);
++    SDL_JoystickClose(device);
++    directInputFree();
++    SDL_Quit();
++}
++
+ int main()
+ {
+     testStick();
+     testResolutionAwareStickSpeed();
+     testMapPanDirectionsAndRearming();
++    testTriggerModel();
+     testInputSeam();
+     testMouseMerge();
+     testCircleBack();
++    testTriggerShortcuts();
+     std::puts("Controller model and CE input seam passed");
+ }
+diff --git a/src/platform/ps5/controller.cc b/src/platform/ps5/controller.cc
+index b4d5f1e..9bc84bd 100644
+--- a/src/platform/ps5/controller.cc
++++ b/src/platform/ps5/controller.cc
+@@ -50,6 +50,18 @@ constexpr struct Binding {
+     { SDL_CONTROLLER_BUTTON_TOUCHPAD, Touch, KEY_SPACE },
+ };
+ 
++// The analog triggers are read from axes, not buttons, so they carry their own
++// table. They feed the same edge/dispatch path as `bindings`: one emission per
++// press, nothing while held, and no repeat.
++constexpr struct TriggerBinding {
++    SDL_GameControllerAxis sdl;
++    Button pad;
++    int key;
++} triggerBindings[] = {
++    { SDL_CONTROLLER_AXIS_TRIGGERLEFT, L2, KEY_TAB },          // Map (automap)
++    { SDL_CONTROLLER_AXIS_TRIGGERRIGHT, R2, KEY_LOWERCASE_S }, // Skilldex
++};
++
+ // Back/close decision for Circle. Mirrors jaca772's PS4 port: every modal
+ // screen (pipboy, character, skilldex, automap, options, save/load, dialogue,
+ // ...) sets a GameMode flag via ScopedGameMode and closes on Escape, whereas
+@@ -132,6 +144,9 @@ Frame poll()
+                 sample.buttons |= binding.pad;
+             }
+         }
++        for (const auto& binding : triggerBindings) {
++            sample.buttons |= triggerButton(SDL_GameControllerGetAxis(controller, binding.sdl), binding.pad);
++        }
+     } else {
+         pendingPresses = 0;
+         mapPan = {};
+@@ -236,6 +251,13 @@ void controllerDispatchHotkeys(bool enabled, void (*emit)(int))
+                 emit(binding.key);
+             }
+         }
++        // L2 = Tab (Map), R2 = S (Skilldex). Same one-press-one-action rule as
++        // the face buttons: only the rising edge collected in `presses` emits.
++        for (const auto& binding : triggerBindings) {
++            if (binding.key != -1 && (presses & binding.pad) != 0) {
++                emit(binding.key);
++            }
++        }
+     }
+ }
+ 
+diff --git a/src/platform/ps5/pad.h b/src/platform/ps5/pad.h
+index 68343a4..62f1719 100644
+--- a/src/platform/ps5/pad.h
++++ b/src/platform/ps5/pad.h
+@@ -11,9 +11,20 @@ enum Button : std::uint32_t {
+     Cross = 1u << 0, Circle = 1u << 1, Square = 1u << 2, Triangle = 1u << 3,
+     L1 = 1u << 4, R1 = 1u << 5, Options = 1u << 6, R3 = 1u << 7,
+     Up = 1u << 8, Down = 1u << 9, Left = 1u << 10, Right = 1u << 11,
+-    Touch = 1u << 12,
++    Touch = 1u << 12, L2 = 1u << 13, R2 = 1u << 14,
+ };
+ 
++// The DualSense analog triggers are used as buttons. SDL reports each trigger
++// on an axis that rests at the low end, so a quarter-travel threshold gives a
++// clean press/release edge and the same one-press-per-hold handling the face
++// buttons get, without a separate analog path.
++constexpr int TriggerThreshold = 8192;
++
++inline std::uint32_t triggerButton(int axis, Button button)
++{
++    return axis > TriggerThreshold ? static_cast<std::uint32_t>(button) : 0u;
++}
++
+ struct Sample {
+     bool connected = false;
+     double x = 0;
