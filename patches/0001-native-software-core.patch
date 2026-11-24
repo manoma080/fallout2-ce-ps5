@@ -739,23 +739,23 @@ index 0000000..264ff52
 +- [mihawk-99/PS5_PayloadSDK](https://github.com/mihawk-99/PS5_PayloadSDK) `611893fc25ef3e138f5bc2c90d829d8b58174cd2`, v0.42-derived. SDK platform code and LLVM runtimes retain their upstream terms (including LLVM's Apache 2.0 with LLVM exception); consult the pinned source trees.
 +- [ps5-payload-dev/SDL](https://github.com/ps5-payload-dev/SDL) `ee4c47dc0d617b3bc8f35108f9956baf228a1322` (zlib) **modified** with the three OpenRCT2 SDL build/presentation patches; [zlib](https://github.com/madler/zlib) `51b7f2abdade71cd9bb0e7a373ef2610ec6f9daf` (v1.3.1); fpattern, LodePNG and stb_vorbis from the engine tree.
 +
-+The linked GPL runtime and the engine's noncommercial SUL restrictions are a potential license incompatibility; these notices do not clear redistribution. Keep the combined binary scratch-local until the licensing is resolved (for example by a compatible runtime or explicit permission).
++The linked GPL-3.0 runtime and the engine's noncommercial Sustainable Use License are incompatible: no single binary can satisfy both, so the combined title **must not be published** in any form. Keep it local until a compatible runtime or explicit permission resolves the conflict; the repository's NOTICE.md has the clause-level analysis. No game data or prebuilt binary is distributed with this repository.
 diff --git a/ps5/README.md b/ps5/README.md
 new file mode 100644
 index 0000000..fdfa86a
 --- /dev/null
 +++ b/ps5/README.md
 @@ -0,0 +1,42 @@
-+# Fallout 2 CE PS5 core — scratch build
++# Fallout 2 CE on PS5 — port notes
 +
 +This patch targets `alexbatalov/fallout2-ce` at `df05015d97fed0b2c00ae7d3b13d0cd8711490a7` (the jaca772 PS4 port's reference pin, not its PS4 patch set). It builds the real game target. CE's indexed surface, palette conversion, streaming texture, and logical-size rendering remain intact; the PS5 path uses SDL2 software rendering and its ABGR8888 VideoOut framebuffer. SDL's PS5 AudioOut backend receives CE's normal SDL stream/mixer path. No GL, Vulkan, OpenOrbis, CI, or gamepad-to-mouse mapping.
 +
 +## Build using the local pinned inputs
 +
-+Run from the engine checkout on Linux. `PS5_VULKAN` and `TEMPLATE` below are the local pinned PS5_Vulkan and PS5_VulkanTemplate directories; the latter already contains the prepared v0.42-derived fork. The source pins and licenses are in `NOTICES.md`. PS5_Vulkan's native tool and `libc.prx` can be built independently of its demo (`make build/host/ps5-native-tool runtime/libc.prx` in its own scratch checkout); the tested run reused those two verified local outputs. Do not switch to stock v0.50.
++Run from the engine checkout on Linux. `PS5_VULKAN` and `TEMPLATE` come from `PS5_VULKAN_STUDY_ROOT`, a directory you prepare outside this repository; it must hold pinned `PS5_Vulkan` and `PS5_VulkanTemplate` checkouts, the latter already containing the prepared v0.42-derived fork. The source pins and licenses are in `NOTICES.md`. PS5_Vulkan's native tool and `libc.prx` can be built independently of its demo (`make build/host/ps5-native-tool runtime/libc.prx` in its own scratch checkout); the tested run reused those two verified local outputs. Do not switch to stock v0.50.
 +
 +```bash
-+study="$HOME/.hermes/workspace/ps5-dev/vulkan-study"
++study="${PS5_VULKAN_STUDY_ROOT:?set PS5_VULKAN_STUDY_ROOT to the directory holding PS5_Vulkan and PS5_VulkanTemplate}"
 +PS5_VULKAN="$study/PS5_Vulkan"
 +TEMPLATE="$study/PS5_VulkanTemplate"
 +p="$PWD/ps5"
@@ -787,7 +787,7 @@ index 0000000..fdfa86a
 +- `bash ps5/test-startup.sh` checks missing directory, each missing archive, non-regular archive, and presence of both with dummy data on the host. Upstream `CXX=clang++ python3 tests/script_serialization_test.py` passed 2,328 writer and 608 reader cases in the Fedora image. The host GCC ASan library was missing; the container Clang run was used instead.
 +- Real target cross-linked to a PS5 module and staged as `PPSA99742.zip`. Presence of VideoOut/AudioOut imports and lack of dynamic application exports checked on the pre-conversion PIE. Converter reported `integrity: valid`; extraction matched the linked ELF except for the named standalone SIE note; CRC, ZIP manifest and checksum verified. No original assets or CE data archives are included.
 +- Console not tested. Initial test should confirm loader acceptance, then missing-data diagnostic in title/kernel log. Supply your own lowercase `master.dat` and `critter.dat` and installation data in a writable directory visible to the title as `/download0/fallout2`. The port changes cwd there and uses CE's existing relative config/save paths, not `/app0`; verify sandbox `chdir`, writes, palette/fades, movies, and AudioOut on hardware. `f2_res.dat` and the optional CE engine data are not staged. No installer, data picker, or automatic import. For controller slice, SDL already provides ScePad and CE drains SDL events in `src/input.cc:_GNW95_process_message`; add the input mapping there without replacing the rendering path.
-+- **Local test only:** the pinned engine uses SUL and the borrowed linked runtime contains GPL code. This is a redistribution risk that a license-text bundle does not resolve; do not publish the combined binary without review/replacement/permission. No source or binary was uploaded.
++- **Local test only:** the pinned engine uses SUL and the borrowed linked runtime is GPL-3.0. The licences are incompatible, so the combined binary must not be published in any form; see the repository NOTICE.md. No source or binary was uploaded.
 diff --git a/ps5/build.sh b/ps5/build.sh
 new file mode 100644
 index 0000000..8aa0386
@@ -976,7 +976,7 @@ index 0000000..920dc26
 +  "gameIntent": {"permittedIntents": [{"intentType": "launchActivity"}]},
 +  "localizedParameters": {
 +    "defaultLanguage": "en-US",
-+    "en-US": {"titleName": "Fallout 2 CE (PS5 core test)"}
++    "en-US": {"titleName": "Fallout 2 CE (PS5)"}
 +  },
 +  "masterVersion": "01.00",
 +  "requiredSystemSoftwareVersion": "0x0000000000000000",
