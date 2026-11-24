@@ -263,8 +263,9 @@ is clickable, so the whole game is reachable without a cursor-mode toggle.
 | --- | --- |
 | Left stick | Move the pointer (radial deadzone, clamped to the screen edges). |
 | R3 (hold) | Slow pointer mode for fine clicks (≈180 px/s instead of ≈500). |
+| L3 (click) | Space (end turn in combat). Same one-press rule as the other shortcuts. |
 | Cross | Left mouse button; hold to drag items and map scrollbars. |
-| Circle | Right-click in the world, inventory, barter and loot (cycles the cursor / moves items); **Back/Cancel** in dialogue, pip-boy, character sheet, skilldex, automap, options, save/load, preferences, help and the world map. |
+| Circle | Right-click in the world, barter and loot (cycles the cursor / moves items); **Back/Cancel** in inventory, dialogue, pip-boy, character sheet, skilldex, automap, options, save/load, preferences, help and the world map. |
 | Square | Enter (confirm, skip movie, end line). |
 | Triangle | Inventory. |
 | L1 | Character sheet. |
@@ -273,7 +274,7 @@ is clickable, so the whole game is reachable without a cursor-mode toggle.
 | R2 (analog trigger) | Skilldex (S). Same one-press rule as the face buttons. |
 | Options | Escape (close/open the main menu, back out of screens). |
 | D-pad | Arrow keys. |
-| Touchpad click | Space (end turn in combat). |
+| Touchpad click | Map/automap (Tab). The whole surface is one button, so left and right halves are the same click; L2 keeps the same action. |
 | Right stick | Pan the isometric map in eight directions during exploration and your combat turn. |
 
 Every row above is a default, not a constant: `control-override.cfg` in the
@@ -295,6 +296,9 @@ Notes:
   loss to rearm it.
 - Circle emits at most one Back/Escape per press: a press seen by both the pad
   poll and the hotkey pump still cancels once, and a held Circle cannot repeat.
+  Inventory closes on Circle because the pad opens it with Triangle; barter and
+  loot stay on the right button so it can cycle their cursor, and loot sitting
+  on top of the inventory still gets the right button.
 - Releasing a button while the pad disconnects does not produce a stuck click or
   key; press again after reconnecting.
 - Touch-surface gestures, lightbar and rumble are not used.
@@ -317,8 +321,8 @@ Grammar, exactly:
 - `[controls]` appears once, before any `button = action` line. Blank lines,
   spaces and tabs, CRLF line endings, and `#` or `;` comments are allowed.
 - Each line is `button = action`. Buttons: `cross`, `circle`, `square`,
-  `triangle`, `l1`, `r1`, `l2`, `r2`, `options`, `r3`, `up`, `down`, `left`,
-  `right`, `touch`.
+  `triangle`, `l1`, `r1`, `l2`, `r2`, `l3`, `options`, `r3`, `up`, `down`,
+  `left`, `right`, `touch`.
 - Actions: `left_click`, `right_click`, `back_or_right`, `back`, `enter`,
   `escape`, `inventory`, `character`, `pipboy`, `map`, `skilldex`,
   `swap_hands`, `combat`, `rest`, `item_action`, `precision`, `space`,
@@ -336,8 +340,9 @@ Grammar, exactly:
 
 The touchpad is a single SDL button. `SDL_GameControllerGetButton` cannot tell
 its left half from its right, so `touch` applies to the whole surface; the
-shipped default keeps it on Space (end turn). Bind `touch = map` only if you
-prefer the map there and end-turn elsewhere.
+shipped default is `touch = map` (automap), and end turn (`space`) sits on the
+L3 stick click. Swap them back with `touch = space` and `l3 = none` if you
+prefer the old layout.
 
 ## Keyboard and mouse
 
@@ -456,6 +461,7 @@ before it. `tools/apply-port.sh` applies exactly this list.
 | `0014-circle-back-and-ui-scale.patch` | Circle as Back/Cancel (right-click stays in cursor-driven screens), one Escape per press, and the shipped 1920×1080 `scale=2` default. |
 | `0015-l2-r2-trigger-shortcuts.patch` | Analog triggers as buttons: L2 = Tab (map), R2 = S (Skilldex), thresholded in `pad.h` and emitted through the existing one-press shortcut path, with host tests. |
 | `0016-control-override.patch` | Runtime `control-override.cfg` (`[controls]`, `button = action`): every pad binding becomes data, defaults keep the old behaviour, unknown lines are skipped, ship a commented default. |
+| `0017-l3-end-turn-touchpad-map.patch` | Default layout follows the pad: touchpad click = map (Tab), L3 click = Space (end turn), a new `l3` button in the override table, and Circle closes the inventory as well as the other screens. |
 | `0100-launcher-icon.patch` | Replaces the placeholder icon with the user-supplied AI-generated launcher artwork, a 512×512 RGB PNG pinned by SHA-256. |
 
 New slices take the next free `00NN` and must apply after the ones they build
@@ -479,17 +485,23 @@ checkout of `df05015` and hashing the result with `git write-tree`:
 | `0014` | `94e50397e8334623462a66803b20fda1159ce018` |
 | `0015` | `58813cffae7d314c82ee3e31b951e4e76a593951` |
 | `0016` | `0194c9fe674e09c5f1a5ebb5fbc2fda4f5ed5e35` |
-| `0100` (whole series) | `c9424f3f287776f67b66c1e11bd9da1f055ce3e4` |
+| `0017` | `492d5e54f8a51c49e0ade3e10b236fe481c4dc99` |
+| `0100` (whole series) | `449999f9a2722ddd76c27aa5cf350ddddae7d1db` |
 
 The console build's source tree was `fc0190810325210055e62b7799320622d299b352`,
-taken before the `0015`/`0016` control slices and the `0100` artwork now at the
-end of the series. For everything that build contained, the replay differs only
-in
+taken before the `0015`/`0016`/`0017` control slices and the `0100` artwork now
+at the end of the series. For everything that build contained, the replay
+differs only in
 `ps5/README.md`, `ps5/NOTICES.md` and `ps5/sce_sys/param.json` — the
 documentation and app-identity update made after it. Every other source, test,
 script and packaging file is byte-identical. The three files are kept as-is
 because reverting them would restore a private build-host path that
 `tools/privacy-check.sh` (and CI) rejects.
+
+The currently installed build was made from the tree this series replays to:
+`0017` plus `0100` is `449999f9a2722ddd76c27aa5cf350ddddae7d1db`, and the
+controller edits in `0017` (touchpad = map, L3 = end turn, Circle closes the
+inventory) were built, tested and deployed from it before being exported here.
 
 Design notes:
 
