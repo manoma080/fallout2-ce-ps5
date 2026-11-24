@@ -1,27 +1,65 @@
-name: Port checks
+name: Port checks (host)
+
+# GitHub-hosted runner: applies the whole patch series to the pinned engine and
+# runs every host regression. No game data, no secrets, no cross toolchain.
+# The title build lives in build-title.yml because it needs a prepared runner.
+
 on:
   push:
     branches: [main]
+  pull_request:
   workflow_dispatch:
+
 permissions:
   contents: read
+
 concurrency:
-  group: fallout2-ps5-${{ github.workflow }}-${{ github.ref }}
+  group: fallout2-ce-ps5-host-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
+
 jobs:
   host:
+    name: Patches, identity, icon, privacy
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
           persist-credentials: false
-      - name: Install host SDL2 headers
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libsdl2-dev
-      - name: Fetch the pinned engine and test source preparation
+
+      - name: Install host dependencies
         run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libsdl2-dev zlib1g-dev python3 g++ git
+
+      - name: Fetch the pinned engine
+        run: |
+          set -euo pipefail
           dir="$RUNNER_TEMP/fallout2-ce"
-          git init "$dir"
-          git -C "$dir" fetch --depth 1 https://github.com/fallout2-ce/fallout2-ce.git df05015d97fed0b2c00ae7d3b13d0cd8711490a7
-          git -C "$dir" checkout --detach FETCH_HEAD
-          bash tools/test-core.sh "$dir"
+          git init -q "$dir"
+          git -C "$dir" fetch -q --depth 1 \
+            https://github.com/fallout2-ce/fallout2-ce.git \
+            df05015d97fed0b2c00ae7d3b13d0cd8711490a7
+          git -C "$dir" checkout -q --detach FETCH_HEAD
+          test "$(git -C "$dir" rev-parse HEAD)" = \
+            df05015d97fed0b2c00ae7d3b13d0cd8711490a7
+
+      - name: Apply the patch series and run host regressions
+        run: bash tools/test-core.sh "$RUNNER_TEMP/fallout2-ce"
+
+      - name: Check repository invariants
+        run: |
+          set -euo pipefail
+          bash tools/privacy-check.sh
+          for file in LICENSE NOTICE.md CREDITS.md docs/privacy-audit.md; do
+            test -s "$file"
+          done
+          # No committed binaries other than the generated launcher icon.
+          if git ls-files | grep -E '\.(zip|pkg|dat|exe|dll|bin|prx|self)$'; then
+            echo 'a build artifact or game data file is committed' >&2
+            exit 1
+          fi
+          grep -Fq 'must not be redistributed' README.md
+          grep -Fiq 'no prebuilt binary' README.md
+          test -z "$(git status --porcelain)"

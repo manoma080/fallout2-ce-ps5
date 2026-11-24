@@ -1,28 +1,367 @@
-# Fallout 2 Community Edition for PS5
+# Fallout 2 CE for PlayStation 5
 
-An independent native PlayStation 5 homebrew port of [Fallout 2 Community Edition](https://github.com/fallout2-ce/fallout2-ce). This repository is private. It does not contain a PlayStation exploit, Sony SDK files, or the original commercial game data. The private repository holds source patches, not the mixed-license test binary.
+A native PlayStation 5 homebrew port of [Fallout 2 Community Edition](https://github.com/fallout2-ce/fallout2-ce),
+built from a pinned engine revision plus the patch series in this repository.
 
-## Build and game files
+This repository is **source only**. It contains no game data, no Sony SDK files,
+no exploit payload and no prebuilt title. You need your own legally obtained
+copy of Fallout 2 for the data files, and you build the title yourself.
 
-Fetch [Fallout 2 CE `df05015`](https://github.com/fallout2-ce/fallout2-ce/commit/df05015d97fed0b2c00ae7d3b13d0cd8711490a7) into a separate clean checkout. Run `bash tools/apply-port.sh /path/to/engine`, then follow the generated `ps5/README.md` for the pinned dependencies, local cross-build, and title-folder ZIP staging. `bash tools/test-core.sh /path/to/disposable-clean-engine-checkout` tests preparation and startup preflight with dummy data. The engine’s Sustainable Use License and GPL-linked runtime need compatibility review before distributing the combined executable; keep it local.
+> **Read [NOTICE.md](NOTICE.md) before you publish anything.** The engine is
+> under the Sustainable Use License 1.0, which is incompatible with the
+> GPL-3.0 runtime this port links against. The resulting title binary may be
+> built and used locally but **must not be redistributed**. This repository's
+> own code is GPL-3.0; that does not — and cannot — relicense the engine or the
+> combined binary.
 
-Place your game files under `/data/homebrew/PPSA99742/fallout2/` over FTP. The title opens `/app0/fallout2/` in its own sandbox, without asking for elevated permissions. Config and saves still use relative paths in that directory; write access depends on the loader’s mount and must be verified on hardware. The title ZIP includes its launcher icon. Copy lowercase `master.dat` and `critter.dat` from your own installed PC copy of Fallout 2, not the installer. Keep `patch000.dat` and any later contiguous `patchNNN.dat`, loose `data/`, and `sound/music/` if your installation supplies them. No `.exe` or `.dll` is needed. The baseline does not bundle `ce.dat` or `f2_res.dat`; start without mods or existing saves. The port uses the writable game tree for config and saves.
+- [What this is](#what-this-is)
+- [Requirements](#requirements)
+- [Game data you must supply](#game-data-you-must-supply)
+- [Build from a clean clone](#build-from-a-clean-clone)
+- [Install on the console](#install-on-the-console)
+- [Runtime paths and saves](#runtime-paths-and-saves)
+- [Display override](#display-override)
+- [Controls](#controls)
+- [Keyboard and mouse](#keyboard-and-mouse)
+- [Build it yourself, keep it to yourself](#build-it-yourself-keep-it-to-yourself)
+- [Troubleshooting](#troubleshooting)
+- [How the port is put together](#how-the-port-is-put-together)
+- [Credits and licensing](#credits-and-licensing)
 
-## DualSense controls
+## What this is
 
-- Left stick moves the cursor; hold R3 for finer movement. Cross is left click (hold to drag); Circle is right click.
-- Square sends Enter; Triangle opens Inventory; L1 opens the character sheet; R1 opens Pip-Boy. Options sends Escape; the D-pad sends arrow keys; the physical touchpad click sends Space (end turn in combat).
-- Touch-surface gestures and controller text entry are not supported in this build. Boot, physical controller behavior, rendering, audio and save/reload have not been tested on hardware.
+The port keeps the engine's software renderer and presents it through SDL2's
+PS5 video backend and VideoOut: no GPU API, no shader pipeline, no emulation
+layer. Game logic, file formats, scripts and saves are the stock Community
+Edition code; the patches add a PS5 platform layer, a controller-to-mouse input
+adapter and package staging.
 
-## Implementation choices
+The engine is pinned to `alexbatalov/fallout2-ce@df05015`, the revision the
+jaca772 PS4 port used as its base. The patch series applies cleanly to a fresh
+checkout of exactly that commit.
 
-- Keep the engine's software framebuffer. Present it through the PS5 SDL2 software renderer and VideoOut. This follows [the OpenRCT2 PS5 port](https://github.com/lowbit/ps5-openrct2/blob/e2d9a826846f8c706360df794d5ccc850a1c1ef0/DEVELOPMENT.md#choices-made-in-the-spike) and avoids adding a GPU API just to upload and scale a CPU-rendered frame. Revisit a GL/Vulkan presenter only if hardware measurements or a concrete feature justify it.
-- Build a native title-folder ZIP; keep user-supplied game files and writable saves/configuration out of release artifacts.
-- Keep device polling separate from portable controller logic. Preserve clickable menus, inventory drag, and right click; test transitions, disconnects, stick centering and movement without PS5 access. Use the [df4l PS4 input layer](https://github.com/df4l/fallout2-ce-ps4) and [jaca772 PS4 pad design](https://github.com/jaca772/fallout2-ce-ps4) as references, not target-specific dependencies.
-- Cross-build and inspect the title on the host. Console launch, audio, display, saves and controller input require an explicit hardware test and are not established by host tests.
+Development status: builds and host tests pass; the title has been staged and
+inspected on the build host but **not** validated end-to-end on retail
+hardware. Expect to be the first person to boot it.
 
-## Delivery
+## Requirements
 
-1. Native engine, title staging, and game-data instructions.
-2. Controller adapter and host regression tests.
-3. Main-branch CI and versioned hardware-test ZIP, with a local build command if CI quota is unavailable.
+| Requirement | Details |
+| --- | --- |
+| Console | PS5 that can run homebrew titles through a payload/loader. No exploit is included or described here. |
+| Payload SDK | `ps5-payload-dev/sdk` at `611893fc25ef3e138f5bc2c90d829d8b58174cd2` (v0.42-derived). The stock v0.50 SDK is **not** a supported substitute. |
+| Build host | Linux x86-64 with Docker. The reference image is `ps5-radv-build:fc44-link` (Fedora 44, Clang/LLVM 22.1.8, CMake, Ninja, the pinned SDK). The image is not published; you must build or obtain an equivalent one with those inputs. |
+| Host tools | `git`, `curl`, `python3` (3.8+), `docker`, `sha256sum`, ~15 GB free disk. |
+| Cross tooling inputs | `PS5_Vulkan@7f492b4c6f67a4e8c8c67a4272cfeef22abea9cc` (native CRT, host converter, `libc.prx`) and the prepared `PS5_VulkanTemplate` tree. Both are fetched by you, not vendored here. |
+| Game data | Your own Fallout 2 installation. See the next section. |
+
+Nothing in the build needs a secret, a Sony developer account or network access:
+the reference build runs Docker with `--network none`.
+
+## Game data you must supply
+
+Copy these from **your own installed PC copy** of Fallout 2 (not from the
+installer media, and not from any download):
+
+| File | Required | Notes |
+| --- | --- | --- |
+| `master.dat` | yes | Lowercase name. Case matters on the console filesystem. |
+| `critter.dat` | yes | Lowercase name. |
+| `patch000.dat` | if present | Optional, from a patched installation. |
+| `patch001.dat` … `patchNNN.dat` | if present | Optional; must be contiguous starting at `001`. |
+| `data/` (loose files) | optional | Loose data overrides the archives the way CE expects. |
+| `sound/music/` or `data/sound/music/` | optional | Only needed for the CD-music tracks you own. |
+| `ce.dat` | optional | Community Edition engine data. Not bundled here. |
+| `f2_res.dat` | optional | High-resolution mod data. Not bundled here and not supported out of the box. |
+
+No `.exe` or `.dll` from the PC install is used. Start without mods or existing
+saves; add them once the base game runs.
+
+Files go beside each other in the title's `fallout2/` directory. With the
+common homebrew layout that is `/data/homebrew/PPSA99742/fallout2/` over FTP;
+inside the running title the same directory appears as `/app0/fallout2/`.
+
+## Build from a clean clone
+
+The patch series lives in `patches/` and is applied to a pristine engine
+checkout. `tools/apply-port.sh` refuses a tree that is not the pinned commit or
+that has local modifications, so nothing silently half-applies.
+
+```bash
+# 1. This repository
+git clone https://github.com/manoma080/fallout2-ce-ps5.git
+cd fallout2-ce-ps5
+
+# 2. The engine, at exactly the pinned revision
+git clone https://github.com/fallout2-ce/fallout2-ce.git ../fallout2-ce
+git -C ../fallout2-ce checkout --detach df05015d97fed0b2c00ae7d3b13d0cd8711490a7
+
+# 3. Apply the port
+bash tools/apply-port.sh ../fallout2-ce
+```
+
+`apply-port.sh` only applies patches: the PS5 `ps5/` build tree, `sce_sys/param.json`
+and the launcher icon all arrive through them. It refuses a checkout that is not
+the pin or that already has local changes, so a failed run leaves you with a
+pristine tree to retry.
+
+Now provision the pinned cross-build inputs. The authoritative, tested recipe is
+[`../fallout2-ce/ps5/README.md`](../fallout2-ce/ps5/README.md) (added by patch
+0001); in short:
+
+```bash
+export PS5_VULKAN_STUDY_ROOT=/path/to/your/ps5-vulkan-checkouts   # PS5_Vulkan + PS5_VulkanTemplate
+# ps5/README.md copies the SDK, native tool and libc.prx into ps5/.deps/,
+# downloads and patches SDL, clones zlib, then runs the container:
+docker run --rm --network none -u "$(id -u):$(id -g)" \
+  -v "$PWD:/work/engine:Z" -w /work/engine \
+  -e PATH=/work/engine/ps5/build/host-bin:/usr/bin:/usr/sbin \
+  ps5-radv-build:fc44-link bash ps5/build.sh
+bash ps5/stage.sh ../dist
+```
+
+Pinned inputs the build verifies before it links:
+
+| Input | Pin | Checked by |
+| --- | --- | --- |
+| engine | `df05015d97fed0b2c00ae7d3b13d0cd8711490a7` | `apply-port.sh`, `test-core.sh` |
+| payload SDK | `611893fc25ef3e138f5bc2c90d829d8b58174cd2` | `ps5/build.sh` reads `.ps5-sdk-revision` |
+| SDL fork | `ee4c47dc0d617b3bc8f35108f9956baf228a1322` | tarball SHA-256 `869cf9d2…34dd31` |
+| zlib | `v1.3.1` (`51b7f2ab…f9daf`) | `ps5/build.sh` |
+| native tool | SHA-256 `c6ff2cfa5e9360ebd55bcf58681f026b0cd786d563c13604ebfd47f5ff593663` | `ps5/stage.sh` |
+| `libc.prx` | SHA-256 `e6ff45d16adf687855cc3b33b0c8a4132b6504360b221e0a34c7e99fb3ba0036` | `ps5/stage.sh` |
+| build image | `ps5-radv-build:fc44-link`, ID `sha256:6b8bf9d8…15f374` | documented, not enforced |
+
+`ps5/stage.sh OUTDIR` writes `OUTDIR/PPSA99742/…`, packs
+`OUTDIR/PPSA99742.zip`, validates the SELF, re-extracts it and compares every
+byte except the standalone SCE note, then writes `PPSA99742.zip.sha256`.
+Staging refuses to overwrite an existing output.
+
+Host-side regression tests (no console, no cross toolchain):
+
+```bash
+bash tools/test-core.sh /path/to/another-pristine-engine-checkout
+```
+
+## Install on the console
+
+1. Unpack `PPSA99742.zip` with your loader's package installer, or copy the
+   `PPSA99742/` folder to `/data/homebrew/` and let the loader register it.
+2. Upload your game files into `PPSA99742/fallout2/` (same directory as the
+   title's `sce_sys/`, `sce_module/` and `eboot.bin`).
+3. Reboot or refresh the home screen so the launcher picks up the new title.
+4. Launch. The first run without data should fail with a readable message
+   naming the missing archive, not a black screen — that is the storage
+   preflight working.
+
+The ZIP contains only `eboot.bin`, `sce_module/libc.prx`, `sce_sys/param.json`,
+`sce_sys/icon0.png` and `licenses/`. No game data is ever packaged.
+
+## Runtime paths and saves
+
+| Path | Access | Contents |
+| --- | --- | --- |
+| `/app0/fallout2/` | read | Your `master.dat`, `critter.dat`, optional patches, loose `data/`, music. Also where the optional `display-override.cfg` is read from. |
+| `/download0/fallout2/fallout2.cfg` | read/write | Display and gameplay settings. |
+| `/download0/fallout2/data/SAVEGAME/` | read/write | Save slots. |
+| `/download0/fallout2/data/` (map, automap, proto scratch) | read/write | Engine scratch files. |
+| `/download0/fallout2/mods/` | read/write | Mods managed by the engine. |
+
+At startup the title resolves the two base archives and proves that the state
+directory is writable by creating, reading back and deleting marker files. A
+log line `storage ready` means that preflight passed — not that the archives
+parsed. If the writable mount is missing, settings and saves are lost on quit.
+
+## Display override
+
+The engine renders at 640×480 logical pixels by default. To request a larger
+output without stretching the UI, drop a plain-text file at
+`/app0/fallout2/display-override.cfg` (over FTP: `PPSA99742/fallout2/display-override.cfg`)
+containing only:
+
+```ini
+[screen]
+resolution_x=1920
+resolution_y=1080
+scale=1
+```
+
+Accepted grammar, exactly:
+
+- `[screen]` must be the first non-blank, non-comment line; it may appear only
+  once.
+- The three lowercase keys `resolution_x`, `resolution_y`, `scale` are required
+  exactly once each, as `key=value`.
+- Blank lines, spaces and tabs around keys and values, CRLF line endings, and
+  `#` or `;` comments are allowed.
+- Values are decimal integers. `resolution_x` ≤ 1920, `resolution_y` ≤ 1080,
+  `scale` in 1–4. The file must be a regular file of at most 1024 bytes.
+- After integer division by `scale`, both dimensions must still be at least
+  **640×480** logical pixels — that is the engine's minimum.
+- Anything else (unknown key, duplicate, missing key, value out of range, a
+  directory, a FIFO, an oversized file) makes the title ignore the whole file
+  and keep its normal settings. Nothing is copied into `fallout2.cfg`.
+
+Remove the file and relaunch to return to the default. The override changes the
+game's framebuffer, not the console's HDMI mode: intro and menu art may still
+show bars, and widescreen should be judged in gameplay.
+
+> **Status:** the display-override slice is in review and is not part of the
+> merged patch series yet. Until it lands, the title is fixed at 640×480.
+
+## Controls
+
+Movement is a virtual mouse pointer driven by the pad; every menu in Fallout 2
+is clickable, so the whole game is reachable without a cursor-mode toggle.
+
+| Input | Action |
+| --- | --- |
+| Left stick | Move the pointer (radial deadzone, clamped to the screen edges). |
+| R3 (hold) | Slow pointer mode for fine clicks (≈180 px/s instead of ≈500). |
+| Cross | Left mouse button; hold to drag items and map scrollbars. |
+| Circle | Right mouse button — and therefore **back/cancel** in menus, dialogue and the inventory. |
+| Square | Enter (confirm, skip movie, end line). |
+| Triangle | Inventory. |
+| L1 | Character sheet. |
+| R1 | Pip-Boy. |
+| Options | Escape (close/open the main menu, back out of screens). |
+| D-pad | Arrow keys. |
+| Touchpad click | Space (end turn in combat). |
+| Right stick | Pan the isometric map in eight directions during exploration and your combat turn. |
+
+Notes:
+
+- Shortcuts are one press per hold and mean the same as the key in the current
+  screen; they do not repeat.
+- Right-stick panning works only in the local map, not in menus, dialogue, the
+  world map or the automap. Let the stick recentre after a disconnect or focus
+  loss to rearm it. *(Pending slice: not in the merged series yet.)*
+- Releasing a button while the pad disconnects does not produce a stuck click or
+  key; press again after reconnecting.
+- Touch-surface gestures, lightbar and rumble are not used.
+
+## Keyboard and mouse
+
+A USB keyboard and mouse are supported and share the same logical pointer as the
+pad. *(Pending slice.)*
+
+- **Keyboard:** A–Z, 0–9, punctuation, Space, Enter, Escape, Backspace, Tab,
+  Caps Lock, F1–F12, Insert/Home/PageUp/Delete/End/PageDown, arrows, keypad and
+  the Ctrl/Shift/Alt/GUI modifiers. Unmapped keys are ignored. Releases are
+  synthesised when a key disappears or the system takes the keyboard away, so
+  nothing stays stuck.
+- **Mouse:** relative motion, left/right buttons and the wheel. Mouse buttons
+  and pad buttons are OR-ed, so releasing one does not end the other's drag.
+- **Text entry (IME):** character names and save descriptions use the system
+  on-screen keyboard. If a keyboard is positively detected, the port skips the
+  on-screen keyboard and uses Fallout's own editor instead, with the original
+  length limits and validation. Unknown presence keeps the on-screen keyboard,
+  so a failed detection never removes text entry.
+- Save pickers (`.GCD` / `.TXT`): click the filename field, type 1–8 DOS
+  characters without an extension, and the game appends it.
+- **Limitations:** devices are opened once at startup — attach them before
+  launching. A tap shorter than one input-pump interval can be missed. While a
+  keyboard is attached, the save picker's **Edit** button is a no-op (type in
+  the field instead). Layouts above basic Latin are untested.
+
+## Build it yourself, keep it to yourself
+
+**No prebuilt binary is distributed here.** This repository ships source,
+patches, tests and documentation only — no `eboot.bin`, no `libc.prx`, no ZIP, no
+release asset. That is not laziness: the engine is under the Sustainable Use
+License 1.0 (non-commercial, no sublicensing) and the runtime it links is
+GPL-3.0, and those two cannot be combined into something that may be published.
+See [NOTICE.md](NOTICE.md) for the clause-by-clause reason.
+
+So the deal is simple:
+
+- Build the title on your own machine, for your own console, for your own
+  non-commercial use.
+- **Do not redistribute the build.** Do not upload `PPSA99742.zip`, `eboot.bin`
+  or a copy of your install folder to a release, a mirror, a file host, an
+  issue, a pull request or a chat. Do not share the CI artifact either.
+- If someone asks for a copy, send them this repository and let them build it.
+
+The optional `Build title ZIP` workflow exists for exactly this: a self-hosted
+runner with the prepared image builds the package, prints its SHA-256, and
+uploads it as a short-lived artifact named
+`…PERSONAL-USE-ONLY-DO-NOT-REDISTRIBUTE` for the person who triggered it. The
+workflow has a prominent step summary saying the same thing, and it never
+creates a GitHub Release or attaches a binary to one. GitHub-hosted runners
+cannot produce this build — the image and the PS5 toolchain are not published —
+so the job is manual and self-hosted rather than a hosted pretence.
+
+## Troubleshooting
+
+**Settings or saves revert when I quit.** The title writes to
+`/download0/fallout2/`. If your loader does not provide that writable mount,
+preferences and saves are discarded on exit. Confirm the `storage ready` line
+in the log, and do not run the title from `/data` — that tree is read-only game
+data.
+
+**The game starts but says `master.dat` is missing.** The files are not where
+the title looks. They must be lowercase and inside the title's `fallout2/`
+directory (`/app0/fallout2/` at runtime). `Master.dat` and `master.DAT` are not
+found. Copy from the installed PC game, not the installer.
+
+**No title on the home screen.** The folder name must match `param.json`'s
+`titleId` (`PPSA99742`). Install through the loader rather than copying files
+by hand, keep `sce_sys/param.json` and `sce_sys/icon0.png` inside the folder,
+and reboot or refresh the home screen afterwards. A package missing the icon or
+with a malformed `param.json` is silently ignored.
+
+**Black bars, a small picture, or a blurry stretched image.** The engine renders
+640×480. Use `display-override.cfg` (see above) to ask VideoOut for 1920×1080
+with `scale=1`, then judge the result in gameplay rather than in the intro.
+The override cannot change the console's HDMI output mode.
+
+**Controller not detected.** The pad must be assigned to the user who launched
+the title; a pad on a guest or second account is not visible. Reconnect the pad
+and relaunch if it was attached after start-up. If clicks work but movement is
+slow, R3 is held — release it.
+
+**A held button keeps firing after reconnect.** It should not: a press that was
+already down at connect is treated as a baseline. If it does, that is a bug —
+capture the sequence (connect state, button, screen) before reporting it.
+
+**The title exits immediately.** Most failures print a storage or module-load
+diagnostic. Without console logging you cannot tell a missing archive from a
+missing system module; install a loader with a kernel/title log viewer before
+debugging.
+
+## How the port is put together
+
+The patch series is ordered and each slice is independently testable:
+
+| Patch | Slice |
+| --- | --- |
+| `0001-native-software-core.patch` | PS5 platform layer: startup, storage preflight, runtime shims (`dirent`, heap, libc, path, threads), CMake toolchain, native title packaging, software-renderer presentation. |
+| `0002-dualsense-input.patch` | Portable pad model and the SDL/CE input seam: left-stick pointer, R3 slow mode, buttons as mouse and shortcuts. |
+| `0003-data-path-and-launcher-icon.patch` | Game data path (`/data/fallout2`), SELF packaging and first launcher icon. |
+| `0004-use-app-sandbox.patch` | Run from the title's own sandbox (`/app0/fallout2/`) instead of a shared data directory. |
+| `0100-launcher-icon.patch` | Replaces the placeholder icon with the original artwork generated by `tools/make-icon.py`. |
+
+Slices 0005–0099 are reserved for in-review work (explicit storage roots,
+external keyboard/mouse, native text dialog, display override). New slices take
+the next free number and must apply after the ones they build on.
+
+Design notes:
+
+- Software rendering is deliberate. Presenting a CPU-rendered framebuffer
+  follows the OpenRCT2 PS5 port's findings; adding GL or Vulkan only to upload
+  and scale a 640×480 surface buys nothing on this hardware.
+- Device polling is separated from portable controller logic so the mapping can
+  be tested on Linux with a virtual game controller.
+- The title is packaged as a folder ZIP; user data and saves never enter the
+  artifact.
+
+## Credits and licensing
+
+Every project this port relies on, with its pin and licence, is listed in
+[CREDITS.md](CREDITS.md). Licensing terms for this repository and the
+redistribution warning are in [NOTICE.md](NOTICE.md); the full GPL-3.0 text is
+[LICENSE](LICENSE).
+
+In one sentence: this repository's own code (scripts, tests, docs, icon
+generator) is GPL-3.0, the engine stays under its Sustainable Use License, the
+linked runtime is GPL-3.0, and the combination may not be published.
