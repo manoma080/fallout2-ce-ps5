@@ -22,6 +22,7 @@ copy of Fallout 2 for the data files, and you build the title yourself.
 - [Runtime paths and saves](#runtime-paths-and-saves)
 - [Display override](#display-override)
 - [Controls](#controls)
+- [Remapping](#remapping)
 - [Keyboard and mouse](#keyboard-and-mouse)
 - [Build it yourself, keep it to yourself](#build-it-yourself-keep-it-to-yourself)
 - [Troubleshooting](#troubleshooting)
@@ -165,7 +166,8 @@ bash tools/test-core.sh /path/to/another-pristine-engine-checkout
 is rejected), then runs `test-startup`, `test-storage`, `test-controller`,
 `test-text-dialog`, `test-external-input`, `test-display-override` and
 `test-display-scale`, checks the app identity, the launcher icon bytes and its
-pinned SHA-256, the shipped `display-override.cfg` and the privacy rules.
+pinned SHA-256, the shipped `display-override.cfg` and `control-override.cfg`
+and the privacy rules.
 `ps5/test-keyboard-link.sh` needs the cross-linked PIE, so it runs after
 `ps5/build.sh` in the pinned image.
 
@@ -181,14 +183,15 @@ pinned SHA-256, the shipped `display-override.cfg` and the privacy rules.
    preflight working.
 
 The ZIP contains only `eboot.bin`, `sce_module/libc.prx`, `sce_sys/param.json`,
-`sce_sys/icon0.png`, `fallout2/display-override.cfg` and `licenses/`. No game
+`sce_sys/icon0.png`, `fallout2/display-override.cfg`,
+`fallout2/control-override.cfg` and `licenses/`. No game
 data is ever packaged; `ps5/stage.sh` allowlists exactly those members.
 
 ## Runtime paths and saves
 
 | Path | Access | Contents |
 | --- | --- | --- |
-| `/app0/fallout2/` | read | Your `master.dat`, `critter.dat`, optional patches, loose `data/`, music. The staged `display-override.cfg` is read from here too. |
+| `/app0/fallout2/` | read | Your `master.dat`, `critter.dat`, optional patches, loose `data/`, music. The staged `display-override.cfg` and `control-override.cfg` are read from here too. |
 | `/download0/fallout2/fallout2.cfg` | read/write | Display and gameplay settings. |
 | `/download0/fallout2/data/SAVEGAME/` | read/write | Save slots. |
 | `/download0/fallout2/data/` (map, automap, proto scratch) | read/write | Engine scratch files. |
@@ -273,6 +276,9 @@ is clickable, so the whole game is reachable without a cursor-mode toggle.
 | Touchpad click | Space (end turn in combat). |
 | Right stick | Pan the isometric map in eight directions during exploration and your combat turn. |
 
+Every row above is a default, not a constant: `control-override.cfg` in the
+asset directory remaps any button at runtime (see [Remapping](#remapping)).
+
 Notes:
 
 - Shortcuts are one press per hold and mean the same as the key in the current
@@ -292,6 +298,46 @@ Notes:
 - Releasing a button while the pad disconnects does not produce a stuck click or
   key; press again after reconnecting.
 - Touch-surface gestures, lightbar and rumble are not used.
+
+## Remapping
+
+The pad layout is data. The title reads `control-override.cfg` beside your game
+data (`/app0/fallout2/control-override.cfg`) at startup; edit it and relaunch,
+no rebuild needed. The staged copy is the commented default, so uncommenting one
+line is enough:
+
+```ini
+[controls]
+l2 = back_or_right
+circle = map
+```
+
+Grammar, exactly:
+
+- `[controls]` appears once, before any `button = action` line. Blank lines,
+  spaces and tabs, CRLF line endings, and `#` or `;` comments are allowed.
+- Each line is `button = action`. Buttons: `cross`, `circle`, `square`,
+  `triangle`, `l1`, `r1`, `l2`, `r2`, `options`, `r3`, `up`, `down`, `left`,
+  `right`, `touch`.
+- Actions: `left_click`, `right_click`, `back_or_right`, `back`, `enter`,
+  `escape`, `inventory`, `character`, `pipboy`, `map`, `skilldex`,
+  `swap_hands`, `combat`, `rest`, `item_action`, `precision`, `space`,
+  `arrow_up`, `arrow_down`, `arrow_left`, `arrow_right`, `none`.
+- A button you do not mention keeps its default, so a file can be partial.
+- Unknown button or action names are logged and skipped by the game and the rest
+  of the file still applies — one typo does not cost you the other bindings.
+- A malformed file (no `[controls]` section, a line that is not
+  `button = action`, a second section, more than 1 KiB, or not a regular file)
+  is ignored as a whole and the defaults stay in effect.
+- `back_or_right` is one action with two meanings: right-click in the world,
+  Back/Cancel in modals. Move it to another button and the rule moves with it.
+- `back` is always Escape, `precision` holds the slow pointer, `space` ends a
+  combat turn. `left_click` and `right_click` are the mouse buttons.
+
+The touchpad is a single SDL button. `SDL_GameControllerGetButton` cannot tell
+its left half from its right, so `touch` applies to the whole surface; the
+shipped default keeps it on Space (end turn). Bind `touch = map` only if you
+prefer the map there and end-turn elsewhere.
 
 ## Keyboard and mouse
 
@@ -409,6 +455,7 @@ before it. `tools/apply-port.sh` applies exactly this list.
 | `0013-external-keyboard-mouse.patch` | USB keyboard and mouse behind SDL: HID mapping, presence gating, disconnect releases, mouse/pad button OR-ing, IME fallback when no keyboard is detected. |
 | `0014-circle-back-and-ui-scale.patch` | Circle as Back/Cancel (right-click stays in cursor-driven screens), one Escape per press, and the shipped 1920×1080 `scale=2` default. |
 | `0015-l2-r2-trigger-shortcuts.patch` | Analog triggers as buttons: L2 = Tab (map), R2 = S (Skilldex), thresholded in `pad.h` and emitted through the existing one-press shortcut path, with host tests. |
+| `0016-control-override.patch` | Runtime `control-override.cfg` (`[controls]`, `button = action`): every pad binding becomes data, defaults keep the old behaviour, unknown lines are skipped, ship a commented default. |
 | `0100-launcher-icon.patch` | Replaces the placeholder icon with the user-supplied AI-generated launcher artwork, a 512×512 RGB PNG pinned by SHA-256. |
 
 New slices take the next free `00NN` and must apply after the ones they build
@@ -431,11 +478,13 @@ checkout of `df05015` and hashing the result with `git write-tree`:
 | `0013` | `3095fd95db8161cbeb062b815fd85854856a2e59` |
 | `0014` | `94e50397e8334623462a66803b20fda1159ce018` |
 | `0015` | `58813cffae7d314c82ee3e31b951e4e76a593951` |
-| `0100` (whole series) | `08beaef23a98b7ecb41874c8d2d11cd879502666` |
+| `0016` | `0194c9fe674e09c5f1a5ebb5fbc2fda4f5ed5e35` |
+| `0100` (whole series) | `c9424f3f287776f67b66c1e11bd9da1f055ce3e4` |
 
 The console build's source tree was `fc0190810325210055e62b7799320622d299b352`,
-taken before the `0015` trigger slice and the `0100` artwork now at the end of
-the series. For everything that build contained, the replay differs only in
+taken before the `0015`/`0016` control slices and the `0100` artwork now at the
+end of the series. For everything that build contained, the replay differs only
+in
 `ps5/README.md`, `ps5/NOTICES.md` and `ps5/sce_sys/param.json` — the
 documentation and app-identity update made after it. Every other source, test,
 script and packaging file is byte-identical. The three files are kept as-is

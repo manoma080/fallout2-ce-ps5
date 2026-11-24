@@ -33,6 +33,7 @@ patches=(
     0013-external-keyboard-mouse.patch
     0014-circle-back-and-ui-scale.patch
     0015-l2-r2-trigger-shortcuts.patch
+    0016-control-override.patch
     0100-launcher-icon.patch
 )
 for name in "${patches[@]}"; do
