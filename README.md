@@ -1,6 +1,12 @@
 # Fallout 2 Community Edition for PS5
 
-An independent native PlayStation 5 homebrew port of [Fallout 2 Community Edition](https://github.com/fallout2-ce/fallout2-ce). This repository is private. It does not contain a PlayStation exploit, Sony SDK files, or the original commercial game data. This initial repository commit contains no executable or installable title yet.
+An independent native PlayStation 5 homebrew port of [Fallout 2 Community Edition](https://github.com/fallout2-ce/fallout2-ce). This repository is private. It does not contain a PlayStation exploit, Sony SDK files, or the original commercial game data. The private repository holds source patches, not the mixed-license test binary.
+
+## Build and game files
+
+Fetch [Fallout 2 CE `df05015`](https://github.com/fallout2-ce/fallout2-ce/commit/df05015d97fed0b2c00ae7d3b13d0cd8711490a7) into a separate clean checkout. Run `bash tools/apply-port.sh /path/to/engine`, then follow the generated `ps5/README.md` for the pinned dependencies, local cross-build, and title-folder ZIP staging. `bash tools/test-core.sh /path/to/disposable-clean-engine-checkout` tests preparation and startup preflight with dummy data. The engine’s Sustainable Use License and GPL-linked runtime need compatibility review before distributing the combined executable; keep it local.
+
+The current test build expects the game directory to be writable and visible to the running title as `/download0/fallout2`. Loader access and the corresponding transfer path are not hardware-verified. Copy lowercase `master.dat` and `critter.dat` from your own installed PC copy of Fallout 2, not the installer. Keep `patch000.dat` and any later contiguous `patchNNN.dat`, loose `data/`, and `sound/music/` if your installation supplies them. No `.exe` or `.dll` is needed. The baseline does not bundle `ce.dat` or `f2_res.dat`; start without mods or existing saves. The port uses the writable game tree for config and saves.
 
 ## Port direction
 
