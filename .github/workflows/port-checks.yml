@@ -1,0 +1,25 @@
+name: Port checks
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: fallout2-ps5-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - name: Fetch the pinned engine and test source preparation
+        run: |
+          dir="$RUNNER_TEMP/fallout2-ce"
+          git init "$dir"
+          git -C "$dir" fetch --depth 1 https://github.com/fallout2-ce/fallout2-ce.git df05015d97fed0b2c00ae7d3b13d0cd8711490a7
+          git -C "$dir" checkout --detach FETCH_HEAD
+          bash tools/test-core.sh "$dir"
