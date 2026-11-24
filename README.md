@@ -132,6 +132,24 @@ Pinned inputs the build verifies before it links:
 | `libc.prx` | SHA-256 `e6ff45d16adf687855cc3b33b0c8a4132b6504360b221e0a34c7e99fb3ba0036` | `ps5/stage.sh` |
 | build image | `ps5-radv-build:fc44-link`, ID `sha256:6b8bf9d8…15f374` | documented, not enforced |
 
+### Getting the cross-build image
+
+`ps5-radv-build:fc44-link` is a prepared Fedora 44 image carrying Clang/LLVM 22,
+the pinned PS5 payload SDK and the OpenRCT2-derived runtime. It is not published
+in this repository. On a machine that already has it, archive and host your own
+copy:
+
+```bash
+docker save ps5-radv-build:fc44-link | gzip -1 > ps5-radv-build-fc44-link.tar.gz
+sha256sum ps5-radv-build-fc44-link.tar.gz
+```
+
+Put that file somewhere publicly readable — a release asset on your own fork,
+object storage, any static host — then either `docker load -i` it on the build
+machine, or pass its URL and digest to the **Build title ZIP** workflow as
+`toolchain_image_url` / `toolchain_image_sha256`. The workflow downloads,
+verifies and loads it before building, and never uploads the image.
+
 `ps5/stage.sh OUTDIR` writes `OUTDIR/PPSA99742/…`, packs
 `OUTDIR/PPSA99742.zip`, validates the SELF, re-extracts it and compares every
 byte except the standalone SCE note, then writes `PPSA99742.zip.sha256`.
@@ -310,13 +328,16 @@ So the deal is simple:
 - If someone asks for a copy, send them this repository and let them build it.
 
 The optional `Build title ZIP` workflow exists for exactly this: a self-hosted
-runner with the prepared image builds the package, prints its SHA-256, and
-uploads it as a short-lived artifact named
-`…PERSONAL-USE-ONLY-DO-NOT-REDISTRIBUTE` for the person who triggered it. The
-workflow has a prominent step summary saying the same thing, and it never
-creates a GitHub Release or attaches a binary to one. GitHub-hosted runners
-cannot produce this build — the image and the PS5 toolchain are not published —
-so the job is manual and self-hosted rather than a hosted pretence.
+runner builds the package, prints its SHA-256, and uploads it as a short-lived
+artifact named `…PERSONAL-USE-ONLY-DO-NOT-REDISTRIBUTE` for the person who
+triggered it. The workflow has a prominent step summary saying the same thing,
+and it never creates a GitHub Release or attaches a binary to one.
+
+GitHub-hosted runners cannot run this job, because it also needs prepared
+`PS5_Vulkan` and `PS5_VulkanTemplate` checkouts and a large pinned workspace. The
+image itself no longer has to be preinstalled: host your own `docker save`
+archive publicly (see [Getting the cross-build image](#getting-the-cross-build-image))
+and pass its URL plus SHA-256 to the workflow, which downloads and loads it.
 
 ## Troubleshooting
 
