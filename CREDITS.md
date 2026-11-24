@@ -1,0 +1,66 @@
+# Credits
+
+Every upstream project this port depends on or was designed against, with the
+revision used and its licence. Pins are the ones the build verifies; do not
+substitute moving branches.
+
+## Runtime and engine
+
+| Project | Pin | Licence | What was used |
+| --- | --- | --- | --- |
+| [alexbatalov/fallout2-ce](https://github.com/alexbatalov/fallout2-ce) | [`df05015d97fed0b2c00ae7d3b13d0cd8711490a7`](https://github.com/alexbatalov/fallout2-ce/commit/df05015d97fed0b2c00ae7d3b13d0cd8711490a7) | Sustainable Use License 1.0 ([text](https://github.com/alexbatalov/fallout2-ce/blob/df05015d97fed0b2c00ae7d3b13d0cd8711490a7/LICENSE.md)) | The engine. Unmodified files are used as-is; `patches/` is the modification. |
+| [lowbit/ps5-openrct2](https://github.com/lowbit/ps5-openrct2) | [`e2d9a826846f8c706360df794d5ccc850a1c1ef0`](https://github.com/lowbit/ps5-openrct2/commit/e2d9a826846f8c706360df794d5ccc850a1c1ef0) | GPL-3.0 ([text](https://github.com/lowbit/ps5-openrct2/blob/e2d9a826846f8c706360df794d5ccc850a1c1ef0/LICENSE)) | Native title glue (startup, storage, runtime shims, packaging approach) and the documented PS5 facts about software presentation. Adapted, not copied wholesale; the staged build ships the GPL text as `licenses/OpenRCT2-PS5.txt`. |
+| [mihawk-99/PS5_Vulkan](https://github.com/mihawk-99/PS5_Vulkan) | [`7f492b4c6f67a4e8c8c67a4272cfeef22abea9cc`](https://github.com/mihawk-99/PS5_Vulkan/commit/7f492b4c6f67a4e8c8c67a4272cfeef22abea9cc) | GPL-3.0 ([text](https://github.com/mihawk-99/PS5_Vulkan/blob/7f492b4c6f67a4e8c8c67a4272cfeef22abea9cc/LICENSE)) | Native CRT, host converter (`ps5-native-tool`) and `libc.prx`. No Vulkan driver is linked. Staged as `licenses/PS5_Vulkan.txt`. |
+| [ps5-payload-dev/sdk](https://github.com/ps5-payload-dev/sdk) | `611893fc25ef3e138f5bc2c90d829d8b58174cd2` (v0.42-derived) | GPL-3.0 ([text](https://github.com/ps5-payload-dev/sdk/blob/master/LICENSE)) | Cross toolchain, headers and runtime startup used to link the PIE. |
+| [ps5-payload-dev/SDL](https://github.com/ps5-payload-dev/SDL) | [`ee4c47dc0d617b3bc8f35108f9956baf228a1322`](https://github.com/ps5-payload-dev/SDL/commit/ee4c47dc0d617b3bc8f35108f9956baf228a1322) | zlib ([text](https://github.com/ps5-payload-dev/SDL/blob/ee4c47dc0d617b3bc8f35108f9956baf228a1322/LICENSE.txt)) | SDL2 with the PS5 video/pad/audio backends. **Modified** by three patches in `ps5/patches/sdl/` (static build, no unconditional libsamplerate, finished-frame callback). |
+| [madler/zlib](https://github.com/madler/zlib) | `v1.3.1` = `51b7f2abdade71cd9bb0e7a373ef2610ec6f9daf` | zlib ([text](https://github.com/madler/zlib/blob/v1.3.1/LICENSE)) | Save compression. |
+
+## Libraries linked into the title
+
+Verified against the actual link line, not guessed:
+
+| Library | Source | Licence |
+| --- | --- | --- |
+| zlib | engine `third_party/zlib` (and the external `v1.3.1` build) | zlib |
+| LodePNG | engine `third_party/lodepng` | zlib |
+| stb_vorbis | engine `third_party/stb_vorbis` | MIT or public domain (dual) |
+| fpattern | engine `third_party/fpattern` | MIT |
+| SDL2 | `ps5-payload-dev/SDL` above; engine `third_party/sdl2` for desktop builds only | zlib |
+
+The PS5 firmware libraries the title imports (`libSceVideoOut`, `libSceAudioOut`,
+`libScePad`, `libSceImeDialog`, `libSceSysmodule`, …) are Sony system modules.
+They are linked dynamically at runtime; no Sony code or SDK is redistributed
+here.
+
+## Design references (no code taken)
+
+| Project | Pin | Licence | How it informed this port |
+| --- | --- | --- | --- |
+| [jaca772/fallout2-ce-ps4](https://github.com/jaca772/fallout2-ce-ps4) | `c1ef602cc74af4dfa89a04805d36eb76ebd87ff9` | Repository ships the engine's Sustainable Use License text; no separate licence grant for the port code itself | Its choice of engine commit and its public write-up of pad-as-mouse behaviour were read as a reference. |
+| [df4l/fallout2-ce-ps4](https://github.com/df4l/fallout2-ce-ps4) | `65e876d85e4f2621af3afb3c2706b653e4ab26c5` | No licence file in the repository at this pin, so all rights reserved by default | Its public description of the PS4 input layer (pointer acceleration, click-hold, right click) informed the requirements. |
+| [lowbit/ps5-openrct2](https://github.com/lowbit/ps5-openrct2) | `e2d9a82…` | GPL-3.0 | Its `DEVELOPMENT.md` notes on using the SDL software renderer + VideoOut instead of adding a GPU API. |
+
+**No source code from either PS4 port is included in this repository or in the
+patch series.** The controller model (`src/platform/ps5/pad.h`,
+`controller.cc`) is original C++ written against SDL2's `SDL_GameController`
+API and is covered by this repository's GPL-3.0 grant. If you believe a
+fragment does derive from those repositories, open an issue — attribution
+matters more than convenience. Because the df4l repository has no licence
+grant, copying from it would not be permissible, which is exactly why the
+port reimplements the behaviour instead.
+
+## Tooling used to build and test
+
+| Tool | Use |
+| --- | --- |
+| Clang/LLVM 22.1.8 (Fedora 44) | Cross compiler in `ps5-radv-build:fc44-link`; LLVM runtime components retain their upstream Apache-2.0-with-LLVM-exception terms. |
+| CMake + Ninja | Build system. |
+| Python 3 | Host tests, package validation, `tools/make-icon.py`. |
+| SDL2 (host) | Running the input/storage regressions on Linux with a virtual controller. |
+
+## Artwork
+
+`sce_sys/icon0.png` is original artwork generated from `tools/make-icon.py`. It
+is a procedural still life (dusk sky, ruined skyline, cracked ground, riveted
+vault-door cog). It contains no Fallout artwork, logo, character, typeface or
+recoloured official asset, and it is reproducible byte-for-byte from the script.
