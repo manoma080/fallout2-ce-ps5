@@ -13,3 +13,4 @@ if "$root/tools/apply-port.sh" "$engine"; then
     exit 1
 fi
 bash "$engine/ps5/test-startup.sh"
+bash "$engine/ps5/test-controller.sh"
