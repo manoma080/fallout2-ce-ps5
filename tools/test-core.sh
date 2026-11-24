@@ -14,7 +14,7 @@ if "$root/tools/apply-port.sh" "$engine"; then
 fi
 bash "$engine/ps5/test-startup.sh"
 bash "$engine/ps5/test-controller.sh"
-grep -Fq 'ps5EnterGameDirectory("/data/fallout2/")' "$engine/src/win32.cc"
+grep -Fq 'ps5EnterGameDirectory("/app0/fallout2/")' "$engine/src/win32.cc"
 python3 - "$engine/ps5/sce_sys/icon0.png" <<'PY'
 from pathlib import Path
 import struct
