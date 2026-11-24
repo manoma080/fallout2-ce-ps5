@@ -1,0 +1,233 @@
+diff --git a/ps5/README.md b/ps5/README.md
+index e417d5f..cb915f4 100644
+--- a/ps5/README.md
++++ b/ps5/README.md
+@@ -39,7 +39,7 @@ Image ID `sha256:6b8bf9d8a282e58200cf80d0e8474ddfb4debf38204054b9c9de57c63315f37
+ ### Controller
+ 
+ - Left stick moves the pointer (radial deadzone, edge clamp); hold R3 for slower movement. Cross and Circle are left/right mouse buttons, including holds and drags.
+-- Right stick pans the local isometric map in eight directions during exploration and the player's combat turn, without moving the pointer. Holding it repeats at up to 10 steps per second through the normal map bounds. Menus, dialogue, world map and automap do not use this control. Let the stick return to center to rearm it after focus loss or pad disconnect.
++- Right stick pans the local isometric map in eight directions during exploration and the player's combat turn, without moving the pointer. Holding it requests one step per eligible gameplay update; the engine's shared 33 ms scroll cooldown and normal map bounds still apply. Edge scrolling takes priority. Menus, dialogue, world map and automap do not use this control. Let the stick return to center to rearm it after focus loss or pad disconnect.
+ - One press per hold: Square = Enter, Triangle = inventory, L1 = character, R1 = Pip-Boy, Options = Escape, D-pad = arrow keys, touchpad click = Space. Shortcuts have the same meaning as their keys in the current CE screen. No touch-surface gestures, physical keyboard backend, or multiplayer pad routing.
+ - `bash ps5/test-controller.sh` runs the portable model and CE input seam on Linux with SDL2 development headers and a host C++17 compiler. It uses a virtual SDL game controller, a stand-in for the native physical-connection flag, and test doubles for gameplay state and the map scroll destination. `ps5/build.sh` applies the controller SDL patch automatically if a previously prepared SDL source cache still has only the base patches.
+ - On hardware, check main-menu clicks, an inventory drag, held right click, shortcuts in game and menus, all four screen edges, and unplug/reconnect while holding a click or shortcut. Release and press again after reconnect; the held input should not reactivate by itself. Square can test skipping movies.
+diff --git a/ps5/test-controller.sh b/ps5/test-controller.sh
+index c9503ae..a85a7b5 100644
+--- a/ps5/test-controller.sh
++++ b/ps5/test-controller.sh
+@@ -11,5 +11,5 @@ read -ra sdl_cflags <<< "${SDL2_CFLAGS:-$(pkg-config --cflags sdl2)}"
+ read -ra sdl_libs <<< "${SDL2_LIBS:-$(pkg-config --libs sdl2)}"
+ "$cxx" -std=c++17 -O2 -DFALLOUT_PS5 -ffunction-sections -fdata-sections \
+     -Isrc "${sdl_cflags[@]}" ps5/tests/controller_test.cc src/dinput.cc src/platform/ps5/controller.cc \
+-    -Wl,--gc-sections "${sdl_libs[@]}" -o "$work/controller_test"
++    -Wl,--gc-sections,--wrap=SDL_GetTicks "${sdl_libs[@]}" -o "$work/controller_test"
+ SDL_VIDEODRIVER=dummy "$work/controller_test"
+diff --git a/ps5/tests/controller_test.cc b/ps5/tests/controller_test.cc
+index 6b74af6..6e778f9 100644
+--- a/ps5/tests/controller_test.cc
++++ b/ps5/tests/controller_test.cc
+@@ -19,6 +19,16 @@ static bool uiDisabled;
+ static bool scrollEnabled = true;
+ static bool edgeScrolling;
+ static fallout::GameState gameState = fallout::GameState::Normal;
++static bool simulateScrollCooldown;
++static Uint32 tick;
++static Uint32 lastScroll;
++static unsigned scrollRequests;
++
++extern "C" Uint32 __real_SDL_GetTicks();
++extern "C" Uint32 __wrap_SDL_GetTicks()
++{
++    return simulateScrollCooldown ? tick : __real_SDL_GetTicks();
++}
+ 
+ namespace fallout {
+ Settings settings{};
+@@ -33,7 +43,19 @@ bool gameUiIsDisabled() { return uiDisabled; }
+ bool gmouse_scrolling_is_enabled() { return scrollEnabled; }
+ int _gmouse_is_scrolling() { return edgeScrolling; }
+ GameState gameGetState() { return gameState; }
+-int mapScroll(int dx, int dy) { mapSteps.emplace_back(dx, dy); return 0; }
++int mapScroll(int dx, int dy)
++{
++    ++scrollRequests;
++    // Model the engine's shared cooldown; only accepted steps enter mapSteps.
++    if (simulateScrollCooldown) {
++        if (tick - lastScroll < 33) {
++            return -2;
++        }
++        lastScroll = tick;
++    }
++    mapSteps.emplace_back(dx, dy);
++    return 0;
++}
+ }
+ 
+ using namespace fallout;
+@@ -97,36 +119,30 @@ static void testResolutionAwareStickSpeed()
+     }
+ }
+ 
+-static void testMapPanCadenceAndDirections()
++static void testMapPanDirectionsAndRearming()
+ {
+     ps5::MapPan pan;
+-    auto expect = [&](std::uint32_t tick, int x, int y) {
+-        const auto step = pan.step(tick);
++    auto expect = [&](int x, int y) {
++        const auto step = pan.step();
+         assert(step.x == x && step.y == y);
+     };
+     pan.sample(32767, 0);
+-    expect(1, 0, 0); // A held stick on connection must first return to neutral.
++    expect(0, 0); // A held stick on connection must first return to neutral.
+     pan.sample(8192, 0);
+-    expect(2, 0, 0);
++    expect(0, 0);
+     pan.sample(8193, 0);
+-    expect(3, 1, 0);
+-    expect(102, 0, 0);
+-    expect(103, 1, 0);
++    expect(1, 0);
++    expect(1, 0); // Each update sees the held direction, even without a new sample.
+     pan.sample(32767, 1000);
+-    expect(104, 0, 0); // Repeated samples do not restart the timer.
++    expect(1, 0);
+     pan.sample(0, -32768);
+-    expect(202, 0, 0); // Changing direction while held doesn't bypass the rate.
+-    expect(203, 0, -1);
++    expect(0, -1);
+     pan.sample(-32768, 32767);
+-    expect(10000, -1, 1);
+-    expect(10000, 0, 0); // No catch-up burst after a stall.
++    expect(-1, 1);
+     pan.sample(0, 0);
+-    expect(10100, 0, 0);
+-
++    expect(0, 0);
+     pan.sample(0, 32767);
+-    expect(UINT32_MAX - 50, 0, 1);
+-    expect(48, 0, 0);
+-    expect(49, 0, 1);
++    expect(0, 1);
+ }
+ 
+ static void testInputSeam()
+@@ -186,7 +202,6 @@ static void testInputSeam()
+     assert(mapSteps.empty());
+     gameState = GameState::DialogFinished;
+     ps5::controllerPanLocalMap();
+-    ps5::controllerPanLocalMap();
+     assert((mapSteps == std::vector<std::pair<int, int>>{{1, -1}}));
+ 
+     physicalConnection = false;
+@@ -209,6 +224,38 @@ static void testInputSeam()
+     assert((mapSteps == std::vector<std::pair<int, int>>{{1, -1}, {-1, 0}}));
+     rightStick(0, 0);
+ 
++    simulateScrollCooldown = true;
++    tick = 1000;
++    lastScroll = 967;
++    scrollRequests = 0;
++    mapSteps.clear();
++    rightStick(32767, 0);
++    auto updatePan = [](Uint32 now, unsigned requests, std::size_t accepted) {
++        tick = now;
++        ps5::controllerPanLocalMap();
++        assert(scrollRequests == requests && "held stick must request one step per eligible update");
++        assert(mapSteps.size() == accepted && "only the shared scroll cooldown paces accepted steps");
++    };
++    updatePan(1000, 1, 1);
++    updatePan(1016, 2, 1);
++    updatePan(1032, 3, 1);
++    updatePan(1033, 4, 2);
++    updatePan(1066, 5, 3);
++    edgeScrolling = true;
++    tick = 1099;
++    ps5::controllerPanLocalMap();
++    assert(scrollRequests == 5);
++    mapScroll(0, -1); // Edge scroll used the shared slot at 1099.
++    edgeScrolling = false;
++    updatePan(1100, 7, 4);
++    updatePan(1132, 8, 5);
++    updatePan(10000, 9, 6); // No catch-up after a long gap.
++    updatePan(10000, 10, 6);
++    rightStick(0, 0);
++    updatePan(10033, 10, 6);
++    simulateScrollCooldown = false;
++    ps5::controllerSuspend(); // Reset the poll clock before resuming real time.
++
+     button(SDL_CONTROLLER_BUTTON_A, false);
+     read();
+     button(SDL_CONTROLLER_BUTTON_A, true);
+@@ -281,7 +328,7 @@ int main()
+ {
+     testStick();
+     testResolutionAwareStickSpeed();
+-    testMapPanCadenceAndDirections();
++    testMapPanDirectionsAndRearming();
+     testInputSeam();
+     std::puts("Controller model and CE input seam passed");
+ }
+diff --git a/src/platform/ps5/controller.cc b/src/platform/ps5/controller.cc
+index f2bf7eb..59971a1 100644
+--- a/src/platform/ps5/controller.cc
++++ b/src/platform/ps5/controller.cc
+@@ -164,7 +164,9 @@ void controllerPanLocalMap()
+         return;
+     }
+ 
+-    const auto step = mapPan.step(SDL_GetTicks());
++    // Request at most one step per eligible update. mapScroll owns the shared
++    // cooldown and bounds, so there is no separate timer or catch-up work here.
++    const auto step = mapPan.step();
+     if (step.x != 0 || step.y != 0) {
+         mapScroll(step.x, step.y);
+     }
+diff --git a/src/platform/ps5/map_pan.h b/src/platform/ps5/map_pan.h
+index 58be404..f5f70d4 100644
+--- a/src/platform/ps5/map_pan.h
++++ b/src/platform/ps5/map_pan.h
+@@ -2,7 +2,6 @@
+ #define FALLOUT_PS5_MAP_PAN_H
+ 
+ #include <cmath>
+-#include <cstdint>
+ 
+ namespace fallout::ps5 {
+ 
+@@ -21,7 +20,6 @@ public:
+         if (ax * ax + ay * ay <= deadzone * deadzone) {
+             armed_ = true;
+             direction_ = {};
+-            repeating_ = false;
+         } else if (armed_) {
+             constexpr double sector = 0.414213562373095; // tan(22.5 degrees).
+             direction_ = { ax >= ay * sector ? (x < 0 ? -1 : 1) : 0,
+@@ -29,25 +27,14 @@ public:
+         }
+     }
+ 
+-    MapPanStep step(std::uint32_t now)
++    MapPanStep step() const
+     {
+-        constexpr std::uint32_t repeatMs = 100;
+-        if ((direction_.x == 0 && direction_.y == 0)
+-            || (repeating_ && now - lastStep_ < repeatMs)) {
+-            return {};
+-        }
+-
+-        // Emit at most one step after a stall; never catch up work missed in a menu.
+-        lastStep_ = now;
+-        repeating_ = true;
+         return direction_;
+     }
+ 
+ private:
+     MapPanStep direction_;
+-    std::uint32_t lastStep_ = 0;
+     bool armed_ = false;
+-    bool repeating_ = false;
+ };
+ 
+ } // namespace fallout::ps5

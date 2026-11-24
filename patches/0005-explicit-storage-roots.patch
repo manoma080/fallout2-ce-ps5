@@ -1,0 +1,924 @@
+diff --git a/ps5/README.md b/ps5/README.md
+index 66e6acb..5184b5a 100644
+--- a/ps5/README.md
++++ b/ps5/README.md
+@@ -45,7 +45,13 @@ Image ID `sha256:6b8bf9d8a282e58200cf80d0e8474ddfb4debf38204054b9c9de57c63315f37
+ 
+ ### Core
+ 
+-- `bash ps5/test-startup.sh` checks missing directory, each missing archive, non-regular archive, and presence of both with dummy data on the host. Upstream `CXX=clang++ python3 tests/script_serialization_test.py` passed 2,328 writer and 608 reader cases in the Fedora image. The host GCC ASan library was missing; the container Clang run was used instead.
+-- Real target cross-linked to a PS5 module and staged as `PPSA99742.zip`. Presence of VideoOut/AudioOut imports and lack of dynamic application exports checked on the pre-conversion PIE. Converter reported `integrity: valid`; extraction matched the linked ELF except for the named standalone SIE note; CRC, ZIP manifest and checksum verified. No original assets or CE data archives are included.
++- `bash ps5/test-startup.sh` runs the Linux storage regression with dummy archives and an unrelated working directory. It rejects any call to `chdir` or `getcwd` and checks archive/loose/music resolution, state-only save enumeration, compressed save data, and config replacement/readback. It requires host SDL2 and zlib development files, Python 3 and a C++17 toolchain.
++- Package checks: real PS5 game target cross-link, valid SELF, extracted ELF comparison (allowing only the standalone SIE note), ZIP CRC and manifest verification. No original game data or CE archives are included.
+ - Supply your own lowercase `master.dat` and `critter.dat` in the title’s `fallout2/` subdirectory (`/data/homebrew/PPSA99742/fallout2/` over FTP). Fallout opens `/app0/fallout2/` inside the title. The same directory is used for relative config and save paths; hardware write access depends on the loader’s mount and must be tested separately. The title ZIP includes `sce_sys/icon0.png` but no game data. No installer, data picker, automatic import, or permission elevation.
++
++### Storage and first console run
++
++- Read-only inputs: place lowercase `master.dat` and `critter.dat` from your own installed PC copy under the installed title's `fallout2/` folder. The title opens these at `/app0/fallout2/`; the prior FTP-tested install layout exposed the import folder as `/data/homebrew/PPSA99742/fallout2/`. Optional inputs there are `patch000.dat` and contiguous `patchNNN.dat`, loose `data/`, `sound/music/` (or `data/sound/music/`), `ce.dat`, and `f2_res.dat`. Start without mods or existing saves. No executable from the PC installation is needed.
++- Writable state: `/download0/fallout2/fallout2.cfg`, `/download0/fallout2/data/SAVEGAME/` (plus map, automap and prototype scratch under `data/`). Mods managed by the engine use `/download0/fallout2/mods/`. These are **runtime paths**, not instructions for an FTP-visible destination. No automatic migration of saves, no fallback that writes into game assets, and no permission elevation.
++- Startup opens the exact base archives and tests state writes by creating, reading back, and removing exclusive markers before initializing the game. `storage ready` means preflight passed, not that the archives parsed. On a console, check startup first with missing and then present data, reach the main menu, verify display/audio/controller, start a game, save, quit, relaunch, and reload. Change a preference and verify it also survives restart.
+ - **Local test only:** the pinned engine uses SUL and the borrowed linked runtime is GPL-3.0. The licences are incompatible, so the combined binary must not be published in any form; see the repository NOTICE.md. No source or binary was uploaded.
+diff --git a/ps5/test-startup.sh b/ps5/test-startup.sh
+index c72affa..1f925b3 100644
+--- a/ps5/test-startup.sh
++++ b/ps5/test-startup.sh
+@@ -1,29 +1,4 @@
+ #!/usr/bin/env bash
+ set -euo pipefail
+-root=$(cd -- "$(dirname -- "$0")/.." && pwd)
+-tmp=$(mktemp -d)
+-trap 'rm -rf -- "$tmp"' EXIT
+-"${CXX:-c++}" -std=c++17 -Wall -Wextra -Werror -I "$root/src" \
+-  "$root/src/platform/ps5/startup.cc" -x c++ - -o "$tmp/preflight" <<'CPP'
+-#include "platform/ps5/startup.h"
+-int main(int argc, char** argv) {
+-    return argc == 2 && fallout::ps5EnterGameDirectory(argv[1]) ? 0 : 1;
+-}
+-CPP
+-mkdir "$tmp/data"
+-reject() {
+-    if "$tmp/preflight" "$1" 2>"$tmp/log"; then
+-        printf 'unexpected startup success: %s\n' "$2" >&2
+-        exit 1
+-    fi
+-    grep -F "$2" "$tmp/log"
+-}
+-reject "$tmp/absent" 'cannot enter'
+-reject "$tmp/data" 'master.dat'
+-printf fake >"$tmp/data/master.dat"
+-reject "$tmp/data" 'critter.dat'
+-mkdir "$tmp/data/critter.dat"
+-reject "$tmp/data" 'not a regular file'
+-rmdir "$tmp/data/critter.dat"
+-printf fake >"$tmp/data/critter.dat"
+-"$tmp/preflight" "$tmp/data"
++# Keep the port repository's startup test entry point.
++exec bash "$(dirname -- "$0")/test-storage.sh"
+diff --git a/ps5/test-storage.sh b/ps5/test-storage.sh
+new file mode 100644
+index 0000000..194326a
+--- /dev/null
++++ b/ps5/test-storage.sh
+@@ -0,0 +1,36 @@
++#!/usr/bin/env bash
++set -euo pipefail
++cd -- "$(dirname -- "$0")/.."
++tmp=$(mktemp -d)
++trap 'rm -rf -- "$tmp"' EXIT
++mkdir -p "$tmp/assets/data/maps" "$tmp/assets/Sound/Music" "$tmp/writable" "$tmp/decoy"
++printf x >"$tmp/assets/master.dat"
++printf y >"$tmp/assets/critter.dat"
++printf m >"$tmp/assets/Sound/Music/track.acm"
++printf m >"$tmp/assets/data/maps/test.map"
++printf stale >"$tmp/assets/data/maps/test.sav"
++printf d >"$tmp/decoy/master.dat"
++python3 - "$tmp/assets/patch000.dat" <<'PYZIP'
++import sys, zipfile
++with zipfile.ZipFile(sys.argv[1], 'w') as z:
++    z.writestr('maps/archive.map', 'a')
++    z.writestr('maps/archive.sav', 'b')
++PYZIP
++read -ra sdl_cflags <<< "${SDL2_CFLAGS:-$(pkg-config --cflags sdl2)}"
++read -ra sdl_libs <<< "${SDL2_LIBS:-$(pkg-config --libs sdl2)}"
++"${CC:-cc}" -Dunix=1 -Ithird_party/fpattern/include -c third_party/fpattern/src/fpattern.c -o "$tmp/fpattern.o"
++"${CC:-cc}" -Ithird_party/fpattern/include -DFPAT_WINDOWS_PATHS \
++    -Dfpattern_isvalid=fpattern_windows_isvalid -Dfpattern_match=fpattern_windows_match \
++    -Dfpattern_matchn=fpattern_windows_matchn -c third_party/fpattern/src/fpattern.c -o "$tmp/fpattern-windows.o"
++"${CXX:-c++}" -std=c++17 -DFALLOUT_PS5 -ffunction-sections -fdata-sections \
++    -Isrc -Ithird_party/fpattern/include "${sdl_cflags[@]}" ps5/tests/storage_test.cc src/platform/ps5/startup.cc \
++    src/platform_compat.cc src/xfile.cc src/dfile.cc src/file_find.cc src/db.cc \
++    src/config.cc src/dictionary.cc src/memory.cc src/file_utils.cc src/sfall_filesystem.cc \
++    "$tmp/fpattern.o" "$tmp/fpattern-windows.o" \
++    -Wl,--gc-sections -Wl,--wrap=chdir -Wl,--wrap=getcwd "${sdl_libs[@]}" -lz -o "$tmp/test"
++cd "$tmp/decoy"
++"$tmp/test" "$tmp/assets" "$tmp/writable/state"
++test "$(cat "$tmp/assets/master.dat")" = x
++test "$(cat "$tmp/writable/state/data/SAVEGAME/SLOT01/SAVE.DAT")" = s
++test -z "$(find "$tmp/writable/state" -name '.storage-check-*' -print)"
++test ! -e "$tmp/decoy/fallout2.cfg"
+diff --git a/ps5/tests/storage_test.cc b/ps5/tests/storage_test.cc
+new file mode 100644
+index 0000000..82f40fd
+--- /dev/null
++++ b/ps5/tests/storage_test.cc
+@@ -0,0 +1,108 @@
++#include "platform/ps5/startup.h"
++#include "platform_compat.h"
++#include "config.h"
++#include "db.h"
++#include "file_utils.h"
++#include "xfile.h"
++
++#include <cassert>
++#include <cstring>
++#include <sys/stat.h>
++#include <cstdio>
++#include <cstdlib>
++#include <string>
++#include <unistd.h>
++
++extern "C" int __wrap_chdir(const char*) { std::abort(); }
++extern "C" char* __wrap_getcwd(char*, size_t) { std::abort(); }
++
++namespace fallout {
++int debugPrint(const char*, ...) { return 0; }
++}
++
++int main(int argc, char** argv)
++{
++    using namespace fallout;
++    assert(argc == 3);
++    const std::string assets = argv[1];
++    const std::string state = argv[2];
++    assert(!ps5InitializeStorage((assets + "/missing").c_str(), state.c_str()));
++    assert(access(state.c_str(), F_OK) != 0);
++    const std::string empty = state + "-bad-assets";
++    assert(mkdir(empty.c_str(), 0755) == 0);
++    const std::string testMaster = empty + "/master.dat";
++    FILE* fixture = fopen(testMaster.c_str(), "wb");
++    assert(fixture && fclose(fixture) == 0);
++    assert(!ps5InitializeStorage(empty.c_str(), state.c_str()));
++    fixture = fopen(testMaster.c_str(), "wb");
++    assert(fixture && fputc('x', fixture) != EOF && fclose(fixture) == 0);
++    assert(!ps5InitializeStorage(empty.c_str(), state.c_str()));
++    const std::string testCritter = empty + "/critter.dat";
++    assert(mkdir(testCritter.c_str(), 0755) == 0);
++    assert(!ps5InitializeStorage(empty.c_str(), state.c_str()));
++    assert(access(state.c_str(), F_OK) != 0);
++    const std::string blocked = state + "-blocked";
++    fixture = fopen(blocked.c_str(), "wb");
++    assert(fixture && fclose(fixture) == 0);
++    assert(!ps5InitializeStorage(assets.c_str(), blocked.c_str()));
++    assert(ps5InitializeStorage(assets.c_str(), state.c_str()));
++    FILE* master = compat_fopen("master.dat", "rb");
++    assert(master && fgetc(master) == 'x');
++    fclose(master);
++    FILE* music = compat_fopen("sound\\music\\Track.acm", "rb");
++    assert(music && fgetc(music) == 'm');
++    fclose(music);
++    assert(!compat_fopen((assets + "/master.dat").c_str(), "wb"));
++    assert(!compat_fopen("../decoy/master.dat", "wb"));
++    assert(!compat_fopen("master.dat", "r+b"));
++    assert(compat_access("patch000.dat", F_OK) == 0);
++    assert(compat_access("patch001.dat", F_OK) != 0);
++    assert(xbaseOpen("patch000.dat"));
++    XFile* archived = xfileOpen("maps\\archive.map", "rb");
++    assert(archived && xfileReadChar(archived) == 'a');
++    xfileClose(archived);
++    assert(!xfileOpen("maps\\archive.sav", "rb"));
++    const std::string loose = assets + "/data";
++    assert(xbaseOpen(loose.c_str()));
++    const std::string stateData = state + "/data";
++    assert(xbaseOpen(stateData.c_str()));
++    XFile* map = xfileOpen("MAPS\\TEST.MAP", "rb");
++    assert(map && xfileReadChar(map) == 'm');
++    xfileClose(map);
++    assert(!xfileOpen("MAPS\\TEST.SAV", "rb"));
++    assert(compat_mkdir_recursive((stateData + "/SAVEGAME/SLOT01").c_str()) == 0);
++    XFile* save = xfileOpen("SAVEGAME\\SLOT01\\SAVE.DAT", "wb");
++    assert(save && xfileWriteChar('s', save) != EOF);
++    assert(xfileClose(save) == 0);
++    save = xfileOpen("savegame/slot01/save.dat", "rb");
++    assert(save && xfileReadChar(save) == 's');
++    xfileClose(save);
++    char** names = nullptr;
++    assert(fileNameListInit("MAPS\\*.SAV", &names) == 0);
++    fileNameListFree(&names, 0);
++    assert(fileNameListInit("SAVEGAME\\SLOT01\\*.DAT", &names) == 1);
++    assert(strcmp(names[0], "SAVE.DAT") == 0);
++    fileNameListFree(&names, 0);
++
++    const std::string slot = stateData + "/SAVEGAME/SLOT01/";
++    assert(fileCopyCompressed((slot + "SAVE.DAT").c_str(), (slot + "MAP.SAV").c_str()) == 0);
++    save = xfileOpen("savegame/slot01/map.sav", "rb");
++    assert(save && xfileReadChar(save) == 's');
++    xfileClose(save);
++    assert(compat_remove((slot + "MAP.SAV").c_str()) == 0);
++
++    const std::string cfg = state + "/fallout2.cfg";
++    Config config{};
++    assert(configInit(&config));
++    assert(configSetInt(&config, "preferences", "brightness", 1));
++    assert(configWriteEx(&config, cfg.c_str(), ConfigFlags::RetainAll));
++    assert(configSetInt(&config, "preferences", "brightness", 2));
++    assert(configWriteEx(&config, cfg.c_str(), ConfigFlags::RetainAll));
++    configFree(&config);
++
++    assert(ps5InitializeStorage(assets.c_str(), state.c_str()));
++    assert(configInit(&config) && configRead(&config, cfg.c_str(), false));
++    int level = 0;
++    assert(configGetInt(&config, "preferences", "brightness", &level) && level == 2);
++    configFree(&config);
++}
+diff --git a/src/content_config.cc b/src/content_config.cc
+index 7ae4391..6f506e3 100644
+--- a/src/content_config.cc
++++ b/src/content_config.cc
+@@ -1,5 +1,9 @@
+ #include "content_config.h"
+ 
++#ifdef FALLOUT_PS5
++#include "platform/ps5/startup.h"
++#endif
++
+ #include "game_config_migration.h"
+ 
+ namespace fallout {
+@@ -15,9 +19,16 @@ void contentConfigInit()
+         return;
+     }
+ 
++#ifdef FALLOUT_PS5
++    // VFS reads this patch from the first (writable) loose-data directory.
++    const std::string localPatch = ps5StateDataRoot() + "/config/game#patch.cfg";
++    contentConfigTryMigrateFromSfall(localPatch.c_str());
++    contentConfigTryMigrateFromF2Res(localPatch.c_str());
++#else
+     // Try to migrate some settings from legacy config files.
+     contentConfigTryMigrateFromSfall(kConfigPatchPath);
+     contentConfigTryMigrateFromF2Res(kConfigPatchPath);
++#endif
+ 
+     if (!configInit(&gContentConfig)) {
+         return;
+diff --git a/src/display_monitor.cc b/src/display_monitor.cc
+index b613310..ecd3cb2 100644
+--- a/src/display_monitor.cc
++++ b/src/display_monitor.cc
+@@ -1,5 +1,9 @@
+ #include "display_monitor.h"
+ 
++#ifdef FALLOUT_PS5
++#include "platform/ps5/startup.h"
++#endif
++
+ #include <string.h>
+ 
+ #include <fstream>
+@@ -441,7 +445,14 @@ static void consoleFileInit()
+ {
+     const std::string& consolePath = settings.debug.console_output_path;
+     if (!consolePath.empty()) {
++#ifdef FALLOUT_PS5
++        char path[COMPAT_MAX_PATH];
++        if (ps5ResolveStoragePath(consolePath.c_str(), true, path, sizeof(path))) {
++            gConsoleFileStream.open(path);
++        }
++#else
+         gConsoleFileStream.open(consolePath);
++#endif
+     }
+ }
+ 
+diff --git a/src/file_find.cc b/src/file_find.cc
+index 232f7ab..1af1094 100644
+--- a/src/file_find.cc
++++ b/src/file_find.cc
+@@ -1,5 +1,9 @@
+ #include "file_find.h"
+ 
++#ifdef FALLOUT_PS5
++#include "platform/ps5/startup.h"
++#endif
++
+ #include <stddef.h>
+ #include <string.h>
+ 
+@@ -30,6 +34,20 @@ bool fileFindFirst(const char* path, DirectoryFileFindData* findData)
+ 
+     char basePath[COMPAT_MAX_PATH];
+     compat_makepath(basePath, drive, dir, nullptr, nullptr);
++#ifdef FALLOUT_PS5
++    char rooted[COMPAT_MAX_PATH];
++    if (!ps5ResolveStoragePath(*path ? path : ".", false, rooted, sizeof(rooted))) {
++        findData->dir = nullptr;
++        return false;
++    }
++    char* separator = strrchr(rooted, '/');
++    if (separator == nullptr) {
++        findData->dir = nullptr;
++        return false;
++    }
++    *separator = '\0';
++    strcpy(basePath, *rooted ? rooted : "/");
++#endif
+     compat_resolve_path(basePath);
+ 
+     findData->dir = opendir(basePath);
+diff --git a/src/game.cc b/src/game.cc
+index b510fdf..c922638 100644
+--- a/src/game.cc
++++ b/src/game.cc
+@@ -1,4 +1,8 @@
+ #include "game.h"
++
++#ifdef FALLOUT_PS5
++#include "platform/ps5/startup.h"
++#endif
+ #include "platform/git_version.h"
+ 
+ #include <stdio.h>
+@@ -156,6 +160,12 @@ int gameInitWithOptions(const char* windowTitle, bool isMapper, int font, Window
+     sfallOnBeforeGameInit();
+ 
+     settingsInit(isMapper, argc, argv);
++#ifdef FALLOUT_PS5
++    settings.system.master_dat_path = ps5AssetRoot() + "/master.dat";
++    settings.system.critter_dat_path = ps5AssetRoot() + "/critter.dat";
++    settings.system.master_patches_path = ps5StateDataRoot();
++    settings.system.critter_patches_path = ps5AssetRoot() + "/data";
++#endif
+ 
+     debugModeInit(settings.debug.mode.c_str());
+ 
+@@ -1483,7 +1493,11 @@ static int gameDbInit()
+ 
+     sfallLoadMods();
+ 
+-    if (critter_patches_path != nullptr) {
++    if (critter_patches_path != nullptr
++#ifdef FALLOUT_PS5
++        && compat_is_dir(critter_patches_path)
++#endif
++    ) {
+         dbOpen(critter_patches_path);
+     }
+ 
+diff --git a/src/game_config.cc b/src/game_config.cc
+index 359d463..b4ef808 100644
+--- a/src/game_config.cc
++++ b/src/game_config.cc
+@@ -1,4 +1,8 @@
+ #include "game_config.h"
++
++#ifdef FALLOUT_PS5
++#include "platform/ps5/startup.h"
++#endif
+ #include "debug.h"
+ #include "game_config_migration.h"
+ #include "settings.h"
+@@ -126,6 +130,10 @@ bool gameConfigInit(bool isMapper, int argc, char** argv)
+         : kDefaultGameConfigFileName;
+ 
+     // Make `fallout2.cfg` file path.
++#ifdef FALLOUT_PS5
++    (void)configFileName;
++    snprintf(gGameConfigFilePath, sizeof(gGameConfigFilePath), "%s/fallout2.cfg", ps5StateRoot().c_str());
++#else
+     char* executable = argv[0];
+     char* ch = strrchr(executable, '\\');
+     if (ch != nullptr) {
+@@ -152,6 +160,7 @@ bool gameConfigInit(bool isMapper, int argc, char** argv)
+         }
+     }
+ 
++#endif
+     configRead(&gGameConfig, gGameConfigFilePath, false);
+ 
+     debugPrint("Game config loaded from %s.\n", gGameConfigFilePath);
+diff --git a/src/loadsave.cc b/src/loadsave.cc
+index d966b71..415f50a 100644
+--- a/src/loadsave.cc
++++ b/src/loadsave.cc
+@@ -3188,7 +3188,12 @@ void lsgInit()
+ int MapDirErase(const char* relativePath, const char* extension)
+ {
+     char path[COMPAT_MAX_PATH];
++#ifdef FALLOUT_PS5
++    // Cleanup should enumerate only scratch files, not shipped prototypes/maps.
++    snprintf(path, sizeof(path), "%s\\%s*.%s", _patches, relativePath, extension);
++#else
+     snprintf(path, sizeof(path), "%s*.%s", relativePath, extension);
++#endif
+ 
+     char** fileList;
+     int fileListLength = fileNameListInit(path, &fileList);
+diff --git a/src/platform/ps5/startup.cc b/src/platform/ps5/startup.cc
+index 3def357..d0662b6 100644
+--- a/src/platform/ps5/startup.cc
++++ b/src/platform/ps5/startup.cc
+@@ -1,36 +1,184 @@
+ #include "startup.h"
+ 
+-#include <errno.h>
+-#include <stdio.h>
+-#include <string.h>
++#include <algorithm>
++#include <cerrno>
++#include <cstdio>
++#include <cstring>
++#include <fcntl.h>
++#include <strings.h>
+ #include <sys/stat.h>
+ #include <unistd.h>
+ 
+ namespace fallout {
++namespace {
++std::string assetRoot;
++std::string stateRoot;
++std::string stateDataRoot;
+ 
+-bool ps5EnterGameDirectory(const char* directory)
++bool within(const std::string& path, const std::string& root)
+ {
+-    if (chdir(directory) != 0) {
+-        fprintf(stderr, "Fallout 2 CE: cannot enter %s: %s\n", directory, strerror(errno));
+-        return false;
++    return !root.empty() && (path == root || (path.compare(0, root.size(), root) == 0 && path[root.size()] == '/'));
++}
++
++bool storageError(const char* action, const std::string& path, int error)
++{
++    fprintf(stderr, "Fallout 2 CE: %s %s: %s\n", action, path.c_str(), strerror(error));
++    return false;
++}
++
++bool readArchive(const std::string& path)
++{
++    int fd = open(path.c_str(), O_RDONLY | O_NONBLOCK);
++    if (fd < 0) {
++        return storageError("cannot open archive", path, errno);
++    }
++    struct stat info;
++    int error = 0;
++    if (fstat(fd, &info) != 0) {
++        error = errno;
++    } else if (!S_ISREG(info.st_mode)) {
++        error = EINVAL;
++    } else {
++        char byte;
++        ssize_t count = read(fd, &byte, 1);
++        if (count != 1) {
++            error = count < 0 ? errno : EIO;
++        }
+     }
++    close(fd);
++    return error == 0 || storageError("cannot read nonempty regular archive", path, error);
++}
+ 
+-    // Check the default base archives before SDL starts or CE writes configuration.
+-    // This is a preflight; actual archive parsing stays in the engine.
+-    const char* const archives[] = { "master.dat", "critter.dat" };
+-    for (const char* name : archives) {
++bool ensureDirectory(const std::string& path)
++{
++    if (mkdir(path.c_str(), 0755) == 0) {
++        return true;
++    }
++    int error = errno;
++    if (error == EEXIST) {
+         struct stat info;
+-        if (stat(name, &info) != 0 || access(name, R_OK) != 0) {
+-            fprintf(stderr, "Fallout 2 CE: cannot read %s/%s: %s\n", directory, name, strerror(errno));
+-            return false;
++        if (stat(path.c_str(), &info) != 0) {
++            error = errno;
++        } else if (S_ISDIR(info.st_mode)) {
++            return true;
++        } else {
++            error = ENOTDIR;
+         }
+-        if (!S_ISREG(info.st_mode)) {
+-            fprintf(stderr, "Fallout 2 CE: %s/%s is not a regular file\n", directory, name);
+-            return false;
++    }
++    return storageError("cannot create state directory", path, error);
++}
++
++bool checkWrite(const std::string& data)
++{
++    // Exclusive names keep a previous interrupted probe or another launch intact.
++    for (int index = 0; index < 32; index++) {
++        const std::string path = data + "/.storage-check-" + std::to_string(index);
++        int fd = open(path.c_str(), O_WRONLY | O_CREAT | O_EXCL, 0600);
++        if (fd < 0) {
++            if (errno == EEXIST) continue;
++            return storageError("cannot create write probe", path, errno);
+         }
++        char byte = 0;
++        bool ok = write(fd, "F", 1) == 1;
++        if (close(fd) != 0) ok = false;
++        if (ok) {
++            fd = open(path.c_str(), O_RDONLY);
++            ok = fd >= 0 && read(fd, &byte, 1) == 1 && byte == 'F';
++            if (fd >= 0 && close(fd) != 0) ok = false;
++        }
++        if (unlink(path.c_str()) != 0) return storageError("cannot remove write probe", path, errno);
++        return ok || storageError("write/readback probe failed", path, EIO);
+     }
++    return storageError("no unused write probe name", data, EEXIST);
++}
++
++// Preserve trailing slashes (some engine callers concatenate a basename).
++std::string normalize(const char* input)
++{
++    std::string path(input);
++    std::replace(path.begin(), path.end(), '\\', '/');
++    return path;
++}
++}
+ 
++bool ps5InitializeStorage(const char* assets, const char* state)
++{
++    const std::string data = std::string(state) + "/data";
++    if (assets[0] != '/' || state[0] != '/' || within(state, assets) || within(assets, state)) {
++        return storageError("invalid or overlapping storage roots", state, EINVAL);
++    }
++    if (!readArchive(std::string(assets) + "/master.dat") || !readArchive(std::string(assets) + "/critter.dat")
++        || !ensureDirectory(state) || !ensureDirectory(data) || !checkWrite(state) || !checkWrite(data)) {
++        return false;
++    }
++    assetRoot = assets;
++    stateRoot = state;
++    stateDataRoot = data;
++    fprintf(stderr, "Fallout 2 CE: storage ready assets=%s state=%s\n", assets, state);
+     return true;
+ }
+ 
++const std::string& ps5AssetRoot() { return assetRoot; }
++const std::string& ps5StateRoot() { return stateRoot; }
++const std::string& ps5StateDataRoot() { return stateDataRoot; }
++
++bool ps5ResolveStoragePath(const char* input, bool write, char* output, size_t size)
++{
++    std::string path = normalize(input);
++    if (path.empty() || assetRoot.empty() || path.find(':') != std::string::npos) {
++        errno = EINVAL;
++        return false;
++    }
++    // Fold slash runs and dot components. Refuse traversal rather than accidentally
++    // routing a state write into a sibling directory or resolving through cwd.
++    std::string clean = path.front() == '/' ? "/" : "";
++    for (size_t start = 0; start < path.size();) {
++        size_t end = path.find('/', start);
++        if (end == std::string::npos) end = path.size();
++        std::string part = path.substr(start, end - start);
++        if (part == "..") {
++            errno = EACCES;
++            return false;
++        }
++        if (!part.empty() && part != ".") {
++            if (!clean.empty() && clean.back() != '/') clean += '/';
++            clean += part;
++        }
++        start = end + 1;
++    }
++    if (clean.empty() || clean.front() != '/') {
++        const auto& base = write || ps5IsStateDataPath(clean.c_str()) ? stateDataRoot : assetRoot;
++        clean = base + (clean.empty() ? "" : "/" + clean);
++    }
++    if (write && !within(clean, stateRoot)) {
++        errno = EACCES;
++        return false;
++    }
++    if (path.back() == '/' && clean.back() != '/') clean += '/';
++    if (clean.size() >= size) {
++        errno = ENAMETOOLONG;
++        return false;
++    }
++    memcpy(output, clean.c_str(), clean.size() + 1);
++    return true;
++}
++
++bool ps5IsStateDataPath(const char* relativePath)
++{
++    // Save slots and map scratch must not be discovered in an archive or loose
++    // asset tree. Ordinary maps and prototypes still use the VFS overlay.
++    std::string path = normalize(relativePath);
++    size_t offset = 0;
++    while (path.compare(offset, 2, "./") == 0) offset += 2;
++    const char* name = path.c_str() + offset;
++    if (strcasecmp(name, "worldmap.dat") == 0) return true;
++    if (strncasecmp(name, "savegame/", 9) == 0 || strcasecmp(name, "savegame") == 0) return true;
++    if (strncasecmp(name, "maps/", 5) != 0) return false;
++    name += 5;
++    while (*name == '/') name++;
++    const char* ext = strrchr(name, '.');
++    return strcasecmp(name, "automap.db") == 0 || strcasecmp(name, "automap.tmp") == 0
++        || (ext && strcasecmp(ext, ".sav") == 0);
++}
++
+ } // namespace fallout
+diff --git a/src/platform/ps5/startup.h b/src/platform/ps5/startup.h
+index 0bb8fd5..1a8c00f 100644
+--- a/src/platform/ps5/startup.h
++++ b/src/platform/ps5/startup.h
+@@ -1,10 +1,17 @@
+ #ifndef FALLOUT_PLATFORM_PS5_STARTUP_H
+ #define FALLOUT_PLATFORM_PS5_STARTUP_H
+ 
++#include <string>
++
+ namespace fallout {
+ 
+-// Called once at process startup. Changes cwd for CE's relative data and save paths.
+-bool ps5EnterGameDirectory(const char* directory);
++bool ps5InitializeStorage(const char* assets, const char* state);
++const std::string& ps5AssetRoot();
++const std::string& ps5StateRoot();
++const std::string& ps5StateDataRoot();
++// Anchors relative paths; write paths must stay in the state tree lexically.
++bool ps5ResolveStoragePath(const char* input, bool write, char* output, size_t size);
++bool ps5IsStateDataPath(const char* relativePath);
+ 
+ } // namespace fallout
+ 
+diff --git a/src/platform_compat.cc b/src/platform_compat.cc
+index a9a6c10..29143b6 100644
+--- a/src/platform_compat.cc
++++ b/src/platform_compat.cc
+@@ -1,5 +1,9 @@
+ #include "platform_compat.h"
+ 
++#ifdef FALLOUT_PS5
++#include "platform/ps5/startup.h"
++#endif
++
+ #include <string.h>
+ 
+ #include <string>
+@@ -98,12 +102,17 @@ static void compatDirectoryEntryCacheClear()
+ }
+ #endif
+ 
+-static void compat_prepare_native_path(char* nativePath, const char* path)
++static bool compat_prepare_native_path(char* nativePath, const char* path, [[maybe_unused]] bool write = false)
+ {
++#ifdef FALLOUT_PS5
++    if (!ps5ResolveStoragePath(path, write, nativePath, COMPAT_MAX_PATH)) return false;
++#else
+     strncpy(nativePath, path, COMPAT_MAX_PATH - 1);
+     nativePath[COMPAT_MAX_PATH - 1] = '\0';
+     compat_windows_path_to_native(nativePath);
++#endif
+     compat_resolve_path(nativePath);
++    return true;
+ }
+ 
+ int compat_stricmp(const char* string1, const char* string2)
+@@ -286,7 +295,7 @@ int compat_mkdir(const char* path)
+     compatDirectoryEntryCacheClear();
+ 
+     char nativePath[COMPAT_MAX_PATH];
+-    compat_prepare_native_path(nativePath, path);
++    if (!compat_prepare_native_path(nativePath, path, true)) return -1;
+ 
+ #ifdef _WIN32
+     int rc = mkdir(nativePath);
+@@ -301,6 +310,17 @@ int compat_mkdir(const char* path)
+ 
+ int compat_mkdir_recursive(const char* path)
+ {
++#ifdef FALLOUT_PS5
++    char nativePath[COMPAT_MAX_PATH];
++    if (!compat_prepare_native_path(nativePath, path, true)) return -1;
++    for (char* sep = nativePath + ps5StateRoot().size(); *sep; ++sep) {
++        if (*sep != '/') continue;
++        *sep = '\0';
++        if (!compat_is_dir(nativePath) && compat_mkdir(nativePath) != 0) return -1;
++        *sep = '/';
++    }
++    return compat_is_dir(nativePath) ? 0 : compat_mkdir(nativePath);
++#else
+     char drive[COMPAT_MAX_DRIVE];
+     compat_splitpath(path, drive, nullptr, nullptr, nullptr);
+ 
+@@ -321,12 +341,13 @@ int compat_mkdir_recursive(const char* path)
+         }
+     }
+     return compat_mkdir(path);
++#endif
+ }
+ 
+ bool compat_is_dir(const char* path)
+ {
+     char nativePath[COMPAT_MAX_PATH];
+-    compat_prepare_native_path(nativePath, path);
++    if (!compat_prepare_native_path(nativePath, path)) return false;
+ 
+ #ifdef _WIN32
+     struct _stat info;
+@@ -346,7 +367,7 @@ bool compat_is_dir(const char* path)
+ bool compat_file_exists(const char* filePath)
+ {
+     char nativePath[COMPAT_MAX_PATH];
+-    compat_prepare_native_path(nativePath, filePath);
++    if (!compat_prepare_native_path(nativePath, filePath)) return false;
+ 
+ #ifdef _WIN32
+     struct _stat info;
+@@ -382,7 +403,7 @@ FILE* compat_fopen(const char* path, const char* mode)
+     }
+ 
+     char nativePath[COMPAT_MAX_PATH];
+-    compat_prepare_native_path(nativePath, path);
++    if (!compat_prepare_native_path(nativePath, path, mayWrite)) return nullptr;
+     FILE* stream = fopen(nativePath, mode);
+     if (mayWrite && stream != nullptr) {
+         compatDirectoryEntryCacheClear();
+@@ -398,7 +419,7 @@ gzFile compat_gzopen(const char* path, const char* mode)
+     }
+ 
+     char nativePath[COMPAT_MAX_PATH];
+-    compat_prepare_native_path(nativePath, path);
++    if (!compat_prepare_native_path(nativePath, path, mayWrite)) return nullptr;
+     gzFile stream = gzopen(nativePath, mode);
+     if (mayWrite && stream != nullptr) {
+         compatDirectoryEntryCacheClear();
+@@ -441,7 +462,7 @@ int compat_remove(const char* path)
+     compatDirectoryEntryCacheClear();
+ 
+     char nativePath[COMPAT_MAX_PATH];
+-    compat_prepare_native_path(nativePath, path);
++    if (!compat_prepare_native_path(nativePath, path, true)) return -1;
+     int rc = remove(nativePath);
+     if (rc == 0) {
+         compatDirectoryEntryCacheClear();
+@@ -454,10 +475,10 @@ int compat_rename(const char* oldFileName, const char* newFileName)
+     compatDirectoryEntryCacheClear();
+ 
+     char nativeOldFileName[COMPAT_MAX_PATH];
+-    compat_prepare_native_path(nativeOldFileName, oldFileName);
++    if (!compat_prepare_native_path(nativeOldFileName, oldFileName, true)) return -1;
+ 
+     char nativeNewFileName[COMPAT_MAX_PATH];
+-    compat_prepare_native_path(nativeNewFileName, newFileName);
++    if (!compat_prepare_native_path(nativeNewFileName, newFileName, true)) return -1;
+ 
+     int rc = rename(nativeOldFileName, nativeNewFileName);
+     if (rc == 0) {
+@@ -484,11 +505,26 @@ void compat_resolve_path(char* path)
+ #ifndef _WIN32
+     char* pch = path;
+     std::string directoryPath;
+-    if (pch[0] == '/') {
+-        directoryPath = "/";
+-        pch++;
+-    } else {
+-        directoryPath = ".";
++#ifdef FALLOUT_PS5
++    for (const auto* root : { &ps5AssetRoot(), &ps5StateRoot() }) {
++        const size_t length = root->size();
++        if (length != 0 && strncmp(path, root->c_str(), length) == 0
++            && (path[length] == '/' || path[length] == '\0')) {
++            directoryPath = *root;
++            pch += length;
++            break;
++        }
++    }
++    // Relative paths are normalized at their I/O seam, not against cwd.
++    if (pch[0] != '/' && directoryPath.empty()) return;
++#endif
++    if (directoryPath.empty()) {
++        if (pch[0] == '/') {
++            directoryPath = "/";
++            pch++;
++        } else {
++            directoryPath = ".";
++        }
+     }
+ 
+     while (true) {
+@@ -537,7 +573,13 @@ void compat_resolve_path(char* path)
+ int compat_access(const char* path, int mode)
+ {
+     char nativePath[COMPAT_MAX_PATH];
+-    compat_prepare_native_path(nativePath, path);
++    if (!compat_prepare_native_path(nativePath, path, (mode & 2) != 0)) return -1;
++#ifdef FALLOUT_PS5
++    if (mode == F_OK) {
++        struct stat info;
++        return stat(nativePath, &info);
++    }
++#endif
+     return access(nativePath, mode);
+ }
+ 
+diff --git a/src/sfall_ext.cc b/src/sfall_ext.cc
+index f8ef90b..cfdef36 100644
+--- a/src/sfall_ext.cc
++++ b/src/sfall_ext.cc
+@@ -1,5 +1,9 @@
+ #include "sfall_ext.h"
+ 
++#ifdef FALLOUT_PS5
++#include "platform/ps5/startup.h"
++#endif
++
+ #include <algorithm>
+ #include <cstdint>
+ #include <string>
+@@ -21,7 +25,12 @@ namespace fallout {
+ void sfallLoadMods()
+ {
+     // SFALL: additional mods from the mods directory / mods_order.txt
++#ifdef FALLOUT_PS5
++    const std::string stateModsPath = ps5StateRoot() + "/mods";
++    const char* modsPath = stateModsPath.c_str();
++#else
+     const char* modsPath = "mods";
++#endif
+     const char* loadOrderFilename = "mods_order.txt";
+ 
+     char loadOrderFilepath[COMPAT_MAX_PATH];
+diff --git a/src/win32.cc b/src/win32.cc
+index a38df26..1de7603 100644
+--- a/src/win32.cc
++++ b/src/win32.cc
+@@ -110,7 +110,7 @@ int main(int argc, char* argv[])
+ #ifdef FALLOUT_PS5
+     SDL_SetMainReady();
+     sceSystemServiceHideSplashScreen();
+-    if (!ps5EnterGameDirectory("/app0/fallout2/")) {
++    if (!ps5InitializeStorage("/app0/fallout2", "/download0/fallout2")) {
+         return EXIT_FAILURE;
+     }
+ #endif
+diff --git a/src/xfile.cc b/src/xfile.cc
+index 1e6c712..cc5c6f0 100644
+--- a/src/xfile.cc
++++ b/src/xfile.cc
+@@ -1,5 +1,9 @@
+ #include "xfile.h"
+ 
++#ifdef FALLOUT_PS5
++#include "platform/ps5/startup.h"
++#endif
++
+ #include <assert.h>
+ #include <stdio.h>
+ #include <stdlib.h>
+@@ -31,7 +35,9 @@ typedef struct XListEnumerationContext {
+ typedef bool(XListEnumerationHandler)(XListEnumerationContext* context);
+ 
+ static bool xlistEnumerate(const char* pattern, XListEnumerationHandler* handler, XList* xlist);
++#ifndef FALLOUT_PS5
+ static int xbaseMakeDirectory(const char* path);
++#endif
+ static void xbaseCloseAll();
+ static void xbaseExitHandler(void);
+ static bool xlistEnumerateHandler(XListEnumerationContext* context);
+@@ -89,8 +95,12 @@ XFile* xfileOpen(const char* filePath, const char* mode)
+     compat_splitpath(filePath, drive, dir, nullptr, nullptr);
+ 
+     char path[COMPAT_MAX_PATH];
+-    if (drive[0] != '\0' || dir[0] == '\\' || dir[0] == '/' || dir[0] == '.') {
+-        // [filePath] is an absolute path. Attempt to open as plain stream.
++    if (
++#ifdef FALLOUT_PS5
++        strpbrk(mode, "wa+") != nullptr || ps5IsStateDataPath(filePath) ||
++#endif
++        drive[0] != '\0' || dir[0] == '\\' || dir[0] == '/' || dir[0] == '.') {
++        // Open explicit paths (and PS5 state paths) directly. Attempt to open as plain stream.
+         stream->file = compat_fopen(filePath, mode);
+         if (stream->file == nullptr) {
+             free(stream);
+@@ -140,7 +150,11 @@ XFile* xfileOpen(const char* filePath, const char* mode)
+         }
+     }
+ 
+-    if (stream->type == XFILE_TYPE_FILE) {
++    if (stream->type == XFILE_TYPE_FILE
++#ifdef FALLOUT_PS5
++        && strpbrk(mode, "wa+") == nullptr
++#endif
++    ) {
+         // Opened file is a plain stream, which might be gzipped. In this case
+         // first two bytes will contain magic numbers.
+         int ch1 = fgetc(stream->file);
+@@ -614,6 +628,9 @@ static bool xlistEnumerate(const char* pattern, XListEnumerationHandler* handler
+     char nativePattern[COMPAT_MAX_PATH];
+     strcpy(nativePattern, pattern);
+     compat_windows_path_to_native(nativePattern);
++#ifdef FALLOUT_PS5
++    const bool stateOnly = ps5IsStateDataPath(nativePattern);
++#endif
+ 
+     char drive[COMPAT_MAX_DRIVE];
+     char dir[COMPAT_MAX_DIR];
+@@ -648,6 +665,9 @@ static bool xlistEnumerate(const char* pattern, XListEnumerationHandler* handler
+ 
+     XBase* xbase = gXbaseHead;
+     while (xbase != nullptr) {
++#ifdef FALLOUT_PS5
++        if (stateOnly) break; // Enumerate only the explicit state path below.
++#endif
+         if (xbase->isDbase) {
+             DFileFindData dbaseFindData;
+             if (dbaseFindFirstEntry(xbase->dbase, &dbaseFindData, pattern)) {
+@@ -752,6 +772,7 @@ void xlistFree(XList* xlist)
+ // Recursively creates specified file path.
+ //
+ // 0x4DFFAC xmkdir
++#ifndef FALLOUT_PS5
+ static int xbaseMakeDirectory(const char* filePath)
+ {
+     char workingDirectory[COMPAT_MAX_PATH];
+@@ -817,6 +838,7 @@ static int xbaseMakeDirectory(const char* filePath)
+ 
+     return 0;
+ }
++#endif
+ 
+ // Closes all xbases.
+ //
