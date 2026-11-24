@@ -1,0 +1,588 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index b36a962..ece98f4 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -474,6 +474,7 @@ if(PS5)
+     target_compile_definitions(${EXECUTABLE_NAME} PRIVATE FALLOUT_PS5 SDL_MAIN_HANDLED)
+     target_sources(${EXECUTABLE_NAME} PRIVATE "src/platform/ps5/startup.cc")
+     target_sources(${EXECUTABLE_NAME} PRIVATE "src/platform/ps5/controller.cc")
++    target_sources(${EXECUTABLE_NAME} PRIVATE "src/platform/ps5/text_dialog.cc")
+     target_include_directories(${EXECUTABLE_NAME} PRIVATE "src")
+ elseif((NOT ${CMAKE_SYSTEM_NAME} MATCHES "Emscripten"))
+     if(FALLOUT_VENDORED)
+diff --git a/ps5/NOTICES.md b/ps5/NOTICES.md
+index 5286403..7d98b02 100644
+--- a/ps5/NOTICES.md
++++ b/ps5/NOTICES.md
+@@ -8,3 +8,5 @@
+ - [ps5-payload-dev/SDL](https://github.com/ps5-payload-dev/SDL) `ee4c47dc0d617b3bc8f35108f9956baf228a1322` (zlib) **modified** with the three OpenRCT2 SDL build/presentation patches; [zlib](https://github.com/madler/zlib) `51b7f2abdade71cd9bb0e7a373ef2610ec6f9daf` (v1.3.1); fpattern, LodePNG and stb_vorbis from the engine tree.
+ 
+ The linked GPL-3.0 runtime and the engine's noncommercial Sustainable Use License are incompatible: no single binary can satisfy both, so the combined title **must not be published** in any form. Keep it local until a compatible runtime or explicit permission resolves the conflict; the repository's NOTICE.md has the clause-level analysis. No game data or prebuilt binary is distributed with this repository.
++
++The CE text-dialog adapter uses the PS5 IME ABI described in the pinned SDL fork; it does not enable SDL's PS5 keyboard backend.
+diff --git a/ps5/README.md b/ps5/README.md
+index 5184b5a..03ae0d6 100644
+--- a/ps5/README.md
++++ b/ps5/README.md
+@@ -39,9 +39,15 @@ Image ID `sha256:6b8bf9d8a282e58200cf80d0e8474ddfb4debf38204054b9c9de57c63315f37
+ ### Controller
+ 
+ - Left stick moves the pointer (radial deadzone, edge clamp); hold R3 for slower movement. Cross and Circle are left/right mouse buttons, including holds and drags.
+-- One press per hold: Square = Enter, Triangle = inventory, L1 = character, R1 = Pip-Boy, Options = Escape, D-pad = arrow keys, touchpad click = Space. Shortcuts have the same meaning as their keys in the current CE screen. No touch-surface gestures, controller text entry/IME, or multiplayer pad routing.
++- One press per hold: Square = Enter, Triangle = inventory, L1 = character, R1 = Pip-Boy, Options = Escape, D-pad = arrow keys, touchpad click = Space. Shortcuts have the same meaning as their keys in the current CE screen. No touch-surface gestures, physical keyboard backend, or multiplayer pad routing.
+ - `bash ps5/test-controller.sh` runs the portable model and CE input seam on Linux with SDL2 development headers and a host C++17 compiler. It uses a virtual SDL game controller and substitutes only the native driver’s physical-connection result. `ps5/build.sh` applies the controller SDL patch automatically if a previously prepared SDL source cache still has only the base patches.
+-- On hardware, check main-menu clicks, an inventory drag, held right click, shortcuts in game and menus, all four screen edges, and unplug/reconnect while holding a click or shortcut. Release and press again after reconnect; the held input should not reactivate by itself. Square can test skipping movies. Save/load with editable text may still need a keyboard.
++- On hardware, check main-menu clicks, an inventory drag, held right click, shortcuts in game and menus, all four screen edges, and unplug/reconnect while holding a click or shortcut. Release and press again after reconnect; the held input should not reactivate by itself. Square can test skipping movies.
++
++### Native text dialog
++
++- The PS5 system on-screen keyboard opens only when editing a manual save description (29 bytes) or a character name (11 bytes). Existing text is prefilled; only printable ASCII is kept to match the legacy fields. Accepting a blank description is allowed; accepting a blank name does not replace the old name. Cancel never applies the edit. If the system dialog cannot open, the original CE Done/Cancel dialog remains usable without native typing.
++- `bash ps5/test-text-dialog.sh` exercises the production adapter on Linux with fake Sony exports and real SDL event handling. `bash ps5/test-keyboard-link.sh` inspects the PS5 PIE for the two editor call sites, native IME imports, and absence of physical/SDL keyboard startup and polling.
++- Console validation is still required: edit and accept a name, then reopen and cancel; save with a distinct description, cancel an overwrite, and verify the original description and save survive a full quit/relaunch. Check that closing the modal does not click or trigger a shortcut in the game.
+ 
+ ### Core
+ 
+diff --git a/ps5/test-keyboard-link.sh b/ps5/test-keyboard-link.sh
+old mode 100755
+new mode 100644
+index 47ae870..a844330
+--- a/ps5/test-keyboard-link.sh
++++ b/ps5/test-keyboard-link.sh
+@@ -10,12 +10,12 @@ create=$(objdump --disassemble=PS5_CreateDevice "$pie")
+ pump=$(objdump --disassemble=PS5_PumpEvents "$pie")
+ 
+ failed=0
+-if grep -E ' (sceKeyboard|sceImeDialog|PS5_Keyboard_|PS5_(Has|Show|Hide|Is)ScreenKeyboard)' <<< "$symbols"; then
+-    echo 'Unexpected native keyboard/IME symbols in PS5 PIE' >&2
++if grep -E ' (sceKeyboard|PS5_Keyboard_|PS5_(Has|Show|Hide|Is)ScreenKeyboard)' <<< "$symbols"; then
++    echo 'Unexpected physical keyboard or SDL keyboard backend symbols in PS5 PIE' >&2
+     failed=1
+ fi
+-if grep -E 'NEEDED.*libSce(Keyboard|ImeDialog)\.' <<< "$needed"; then
+-    echo 'Unexpected keyboard/IME library dependency in PS5 PIE' >&2
++if grep -E 'NEEDED.*libSceKeyboard\.' <<< "$needed"; then
++    echo 'Unexpected physical keyboard library dependency in PS5 PIE' >&2
+     failed=1
+ fi
+ if grep -E 'Keyboard|ImeDialog' <<< "$create"$'\n'"$pump"; then
+@@ -30,5 +30,20 @@ grep -q ' SDL_PS5JoystickConnected$' <<< "$symbols"
+ for lib in AudioOut Pad VideoOut; do
+     grep -q "NEEDED.*libSce${lib}\.sprx" <<< "$needed"
+ done
++grep -q 'NEEDED.*libSceImeDialog\.sprx' <<< "$needed"
++for fn in Init GetStatus GetResult Term Abort; do
++    grep -E -q " UND +sceImeDialog${fn}$" <<< "$symbols"
++done
++grep -q 'requestTextDialog' <<< "$symbols"
++# Verify calls are wired into both editors, not into process/video startup.
++objdump -dC "$pie" | awk '
++    /^[[:xdigit:]]+ </ { caller = $0 }
++    /call.*<fallout::ps5::requestTextDialog\(/ {
++        if (caller ~ /fallout::(lsgSaveGame|_GetComment)\(/) save++
++        else if (caller ~ /fallout::showInputDialog\(/) name++
++        else unexpected++
++    }
++    END { if (save != 1 || name != 1 || unexpected) exit 1 }
++'
+ (( failed == 0 ))
+-echo 'PS5 keyboard link regression passed (keyboard/IME absent; remote, pad, VideoOut and AudioOut retained)'
++echo 'PS5 keyboard link regression passed (on-demand IME linked; physical/SDL keyboard absent; remote, pad, VideoOut and AudioOut retained)'
+diff --git a/ps5/test-text-dialog.sh b/ps5/test-text-dialog.sh
+new file mode 100644
+index 0000000..8555929
+--- /dev/null
++++ b/ps5/test-text-dialog.sh
+@@ -0,0 +1,10 @@
++#!/usr/bin/env bash
++set -euo pipefail
++cd -- "$(dirname -- "$0")/.."
++work=$(mktemp -d)
++trap 'rm -rf -- "$work"' EXIT
++read -ra sdl_cflags <<< "${SDL2_CFLAGS:-$(pkg-config --cflags sdl2)}"
++read -ra sdl_libs <<< "${SDL2_LIBS:-$(pkg-config --libs sdl2)}"
++"${CXX:-c++}" -std=c++17 -Wall -Wextra -Werror -O2 -Isrc "${sdl_cflags[@]}" \
++    ps5/tests/text_dialog_test.cc src/platform/ps5/text_dialog.cc "${sdl_libs[@]}" -o "$work/text-dialog"
++SDL_VIDEODRIVER=dummy "$work/text-dialog"
+diff --git a/ps5/tests/text_dialog_test.cc b/ps5/tests/text_dialog_test.cc
+new file mode 100644
+index 0000000..0c36e2a
+--- /dev/null
++++ b/ps5/tests/text_dialog_test.cc
+@@ -0,0 +1,154 @@
++#include "platform/ps5/text_dialog.h"
++#include "debug.h"
++#include "platform/ps5/controller.h"
++#include "platform/ps5/ime_dialog_abi.h"
++#include "svga.h"
++
++#include <SDL.h>
++#include <cassert>
++#include <cstdio>
++#include <cstring>
++#include <string>
++
++using namespace fallout::ps5;
++
++namespace {
++std::string calls;
++std::u16string seed;
++std::u16string title;
++std::u16string output;
++char16_t* buffer;
++std::size_t limit;
++int loadRc, userRc, initRc, resultRc, termRc, outcome;
++int state = ime::Finished;
++int frames;
++
++void reset()
++{
++    calls.clear();
++    state = ime::Finished;
++    initRc = userRc = resultRc = termRc = outcome = frames = 0;
++    output.clear();
++}
++}
++
++extern "C" int sceSysmoduleLoadModule(std::uint16_t id)
++{
++    assert(id == 0x0096);
++    calls += 'L';
++    return loadRc;
++}
++extern "C" int sceUserServiceGetForegroundUser(int* user)
++{
++    calls += 'U';
++    *user = 42;
++    return userRc;
++}
++extern "C" int sceImeDialogInit(const ime::Parameters* param, void* extra)
++{
++    calls += 'I';
++    assert(!extra && param->userId == 42);
++    seed = param->inputTextBuffer;
++    title = param->title;
++    buffer = param->inputTextBuffer;
++    limit = param->maxTextLength;
++    return initRc;
++}
++extern "C" int sceImeDialogGetStatus()
++{
++    calls += 'S';
++    int status = state;
++    state = ime::Finished;
++    return status;
++}
++extern "C" int sceImeDialogGetResult(ime::Result* result)
++{
++    calls += 'R';
++    result->outcome = outcome;
++    // Deliberately emulate a result with no terminator inside the field.
++    assert(output.size() <= limit);
++    std::memcpy(buffer, output.data(), output.size() * sizeof(*buffer));
++    if (output.size() < limit) buffer[output.size()] = 0;
++    return resultRc;
++}
++extern "C" int sceImeDialogAbort() { calls += 'A'; return 0; }
++extern "C" int sceImeDialogTerm() { calls += 'T'; return termRc; }
++
++void fallout::renderPresent() { ++frames; }
++int fallout::debugPrint(const char*, ...) { return 0; }
++void fallout::ps5::controllerSuspend() { calls += 'P'; }
++
++int main()
++{
++    assert(SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS) == 0);
++    char save[30] = "Old save";
++    constexpr auto saveTitle = u"Save description";
++    assert(requestTextDialog(saveTitle, save, 0) == TextDialogResult::Unavailable && calls.empty());
++
++    loadRc = -1;
++    assert(requestTextDialog(saveTitle, save, sizeof(save)) == TextDialogResult::Unavailable);
++    assert(calls == "L" && std::strcmp(save, "Old save") == 0);
++    loadRc = 0;
++
++    reset();
++    userRc = -1;
++    assert(requestTextDialog(saveTitle, save, sizeof(save)) == TextDialogResult::Unavailable);
++    assert(calls == "LU" && std::strcmp(save, "Old save") == 0);
++
++    reset();
++    initRc = -1;
++    assert(requestTextDialog(saveTitle, save, sizeof(save)) == TextDialogResult::Unavailable);
++    assert(calls == "UI" && seed == u"Old save" && title == saveTitle && limit == 29);
++
++    reset();
++    state = ime::Running;
++    output = u"Vault 13\n\u00e9\U0001F600!";
++    assert(requestTextDialog(saveTitle, save, sizeof(save)) == TextDialogResult::Accepted);
++    assert(calls == "UISSRTP" && frames == 2 && std::strcmp(save, "Vault 13!") == 0);
++
++    reset();
++    output.assign(29, u'x');
++    assert(requestTextDialog(saveTitle, save, sizeof(save)) == TextDialogResult::Accepted);
++    assert(std::strlen(save) == 29 && save[29] == '\0');
++
++    reset();
++    assert(requestTextDialog(saveTitle, save, sizeof(save)) == TextDialogResult::Accepted && save[0] == 0);
++
++    char name[12] = "Chosen One";
++    constexpr auto nameTitle = u"Character name";
++    reset();
++    output = u"Wrong";
++    outcome = ime::Canceled;
++    assert(requestTextDialog(nameTitle, name, sizeof(name)) == TextDialogResult::Canceled);
++    assert(calls == "UISRTP" && seed == u"Chosen One" && title == nameTitle && limit == 11);
++    assert(std::strcmp(name, "Chosen One") == 0);
++
++    reset();
++    resultRc = -1;
++    output = u"Wrong";
++    assert(requestTextDialog(nameTitle, name, sizeof(name)) == TextDialogResult::Canceled);
++    assert(calls == "UISRTP" && std::strcmp(name, "Chosen One") == 0);
++
++    reset();
++    state = -1;
++    assert(requestTextDialog(nameTitle, name, sizeof(name)) == TextDialogResult::Canceled);
++    assert(calls == "UISATP" && std::strcmp(name, "Chosen One") == 0);
++
++    reset();
++    SDL_Event event {};
++    event.type = SDL_QUIT;
++    assert(SDL_PushEvent(&event) == 1);
++    assert(requestTextDialog(nameTitle, name, sizeof(name)) == TextDialogResult::Canceled);
++    assert(calls == "UIATP" && SDL_HasEvent(SDL_QUIT));
++    SDL_FlushEvent(SDL_QUIT);
++
++    reset();
++    termRc = -1;
++    output = u"Wrong";
++    assert(requestTextDialog(nameTitle, name, sizeof(name)) == TextDialogResult::Canceled);
++    assert(calls == "UISRTP" && std::strcmp(name, "Chosen One") == 0);
++    reset();
++    assert(requestTextDialog(nameTitle, name, sizeof(name)) == TextDialogResult::Unavailable && calls.empty());
++    SDL_Quit();
++    std::puts("PS5 text dialog lifecycle and bounded editor results passed");
++}
+diff --git a/src/dbox.cc b/src/dbox.cc
+index d8f843a..f4f6db3 100644
+--- a/src/dbox.cc
++++ b/src/dbox.cc
+@@ -25,6 +25,10 @@
+ #include "window_manager.h"
+ #include "word_wrap.h"
+ 
++#ifdef FALLOUT_PS5
++#include "platform/ps5/text_dialog.h"
++#endif
++
+ namespace fallout {
+ 
+ static void fileDialogRenderFileList(unsigned char* buffer, char** fileList, int pageOffset, int fileListLength, int selectedIndex, int pitch);
+@@ -523,7 +527,24 @@ const char* showInputDialog(const char* currentInput, int windowX, int windowY,
+     windowRefresh(window.get());
+ 
+     std::string editableText = (currentInput && strcmp(currentInput, "None") != 0) ? currentInput : "";
+-    int status = _get_input_str(window.get(), btnId::done, editableText, 11, 23, 19, COLOR_GREEN | DRAW_TEXT_FLAG_NONE, Color(100), 0);
++    constexpr int maxNameLength = 11;
++    auto editName = [&]() {
++#ifdef FALLOUT_PS5
++        char name[maxNameLength + 1] {};
++        editableText.copy(name, maxNameLength);
++        switch (ps5::requestTextDialog(u"Character name", name, sizeof(name))) {
++        case ps5::TextDialogResult::Accepted:
++            editableText = name;
++            return 0;
++        case ps5::TextDialogResult::Canceled:
++            return -1;
++        case ps5::TextDialogResult::Unavailable:
++            break;
++        }
++#endif
++        return _get_input_str(window.get(), btnId::done, editableText, maxNameLength, 23, 19, COLOR_GREEN | DRAW_TEXT_FLAG_NONE, Color(100), 0);
++    };
++    int status = editName();
+ 
+     if (status == 0 && !editableText.empty()) {
+         result = std::move(editableText);
+diff --git a/src/loadsave.cc b/src/loadsave.cc
+index 415f50a..30ad937 100644
+--- a/src/loadsave.cc
++++ b/src/loadsave.cc
+@@ -64,6 +64,10 @@
+ #include "version.h"
+ #include "window_manager.h"
+ #include "word_wrap.h"
++
++#ifdef FALLOUT_PS5
++#include "platform/ps5/text_dialog.h"
++#endif
+ #include "worldmap.h"
+ #if defined(__EMSCRIPTEN__)
+ #include <emscripten.h>
+@@ -2718,7 +2722,20 @@ static int _GetComment(int slot)
+     int rc;
+ 
+     Color backgroundColor = static_cast<Color>(*(_loadsaveFrmImages[LOAD_SAVE_FRM_BOX].getData() + _loadsaveFrmImages[LOAD_SAVE_FRM_BOX].getWidth() * 35 + 24) & COLOR_LAST);
+-    if (_get_input_str2(window, 507, 508, description, LOAD_SAVE_DESCRIPTION_LENGTH - 1, 24, 35, COLOR_GREEN | DRAW_TEXT_FLAG_NONE, backgroundColor, 0) == 0) {
++    auto editDescription = [&]() {
++#ifdef FALLOUT_PS5
++        switch (ps5::requestTextDialog(u"Save description", description, sizeof(description))) {
++        case ps5::TextDialogResult::Accepted:
++            return 0;
++        case ps5::TextDialogResult::Canceled:
++            return -1;
++        case ps5::TextDialogResult::Unavailable:
++            break; // Keep Done/Cancel usable if the system dialog cannot open.
++        }
++#endif
++        return _get_input_str2(window, 507, 508, description, LOAD_SAVE_DESCRIPTION_LENGTH - 1, 24, 35, COLOR_GREEN | DRAW_TEXT_FLAG_NONE, backgroundColor, 0);
++    };
++    if (editDescription() == 0) {
+         strncpy(_LSData[slot].description, description, LOAD_SAVE_DESCRIPTION_LENGTH);
+         _LSData[slot].description[LOAD_SAVE_DESCRIPTION_LENGTH - 1] = '\0';
+         rc = 1;
+diff --git a/src/platform/ps5/ime_dialog_abi.h b/src/platform/ps5/ime_dialog_abi.h
+new file mode 100644
+index 0000000..3120d54
+--- /dev/null
++++ b/src/platform/ps5/ime_dialog_abi.h
+@@ -0,0 +1,57 @@
++#ifndef FALLOUT_PS5_IME_DIALOG_ABI_H
++#define FALLOUT_PS5_IME_DIALOG_ABI_H
++
++// PS5 IME layout from pinned SDL's src/video/ps5/SDL_ps5keyboard.c.
++// Use explicit 16-bit code units: PS5 wchar_t is 16-bit, Linux's is not.
++#include <cstddef>
++#include <cstdint>
++
++namespace fallout::ps5::ime {
++
++enum Status : int { None, Running, Finished };
++enum Outcome : int { Ok, Canceled, Aborted };
++using TextFilter = int (*)(char16_t*, std::uint32_t*, const char16_t*, std::uint32_t);
++
++struct Parameters {
++    int userId;
++    int type;
++    std::uint64_t supportedLanguages;
++    int enterLabel;
++    int inputMethod;
++    TextFilter filter;
++    std::uint32_t option;
++    std::uint32_t maxTextLength;
++    char16_t* inputTextBuffer;
++    float posx;
++    float posy;
++    int halign;
++    int valign;
++    const char16_t* placeholder;
++    const char16_t* title;
++    std::int8_t reserved[16];
++};
++
++struct Result {
++    int outcome;
++    std::int8_t reserved[12];
++};
++
++static_assert(sizeof(Parameters) == 96);
++static_assert(offsetof(Parameters, maxTextLength) == 36);
++static_assert(offsetof(Parameters, inputTextBuffer) == 40);
++static_assert(offsetof(Parameters, title) == 72);
++static_assert(sizeof(Result) == 16);
++
++} // namespace fallout::ps5::ime
++
++extern "C" {
++int sceSysmoduleLoadModule(std::uint16_t);
++int sceUserServiceGetForegroundUser(int*);
++int sceImeDialogInit(const fallout::ps5::ime::Parameters*, void*);
++int sceImeDialogGetStatus();
++int sceImeDialogGetResult(fallout::ps5::ime::Result*);
++int sceImeDialogAbort();
++int sceImeDialogTerm();
++}
++
++#endif
+diff --git a/src/platform/ps5/text_dialog.cc b/src/platform/ps5/text_dialog.cc
+new file mode 100644
+index 0000000..18cb3ae
+--- /dev/null
++++ b/src/platform/ps5/text_dialog.cc
+@@ -0,0 +1,150 @@
++#include "platform/ps5/text_dialog.h"
++
++#include <SDL.h>
++
++#include "debug.h"
++#include "platform/ps5/controller.h"
++#include "platform/ps5/ime_dialog_abi.h"
++#include "svga.h"
++
++namespace fallout::ps5 {
++namespace {
++
++constexpr std::uint16_t kImeDialogModule = 0x0096;
++// Keep storage alive if a system error prevents termination.
++char16_t inputBuffer[256];
++char16_t titleBuffer[80];
++ime::Parameters params;
++bool moduleLoaded;
++bool active;
++
++// The native loader may leave optional imports null. Volatile prevents the
++// compiler from optimizing out the checks because the addresses name functions.
++struct Imports {
++    decltype(&sceUserServiceGetForegroundUser) user;
++    decltype(&sceImeDialogInit) init;
++    decltype(&sceImeDialogGetStatus) status;
++    decltype(&sceImeDialogGetResult) result;
++    decltype(&sceImeDialogAbort) abort;
++    decltype(&sceImeDialogTerm) term;
++};
++
++bool isLegacyText(char16_t ch)
++{
++    // CE's editors and save header use single-byte text, not UTF-8.
++    return ch >= u' ' && ch <= u'~';
++}
++
++} // namespace
++
++TextDialogResult requestTextDialog(const char16_t* title, char* text, std::size_t capacity)
++{
++    if (active || title == nullptr || text == nullptr || capacity < 2 || capacity > sizeof(inputBuffer) / sizeof(inputBuffer[0])) {
++        return TextDialogResult::Unavailable;
++    }
++
++    decltype(&sceSysmoduleLoadModule) volatile loadModule = sceSysmoduleLoadModule;
++    if (!moduleLoaded) {
++        const int rc = loadModule ? loadModule(kImeDialogModule) : -1;
++        if (rc < 0) {
++            debugPrint("PS5 text dialog: module unavailable (%d)\n", rc);
++            return TextDialogResult::Unavailable;
++        }
++        moduleLoaded = true;
++    }
++
++    volatile Imports imports;
++    imports.user = sceUserServiceGetForegroundUser;
++    imports.init = sceImeDialogInit;
++    imports.status = sceImeDialogGetStatus;
++    imports.result = sceImeDialogGetResult;
++    imports.abort = sceImeDialogAbort;
++    imports.term = sceImeDialogTerm;
++    if (!imports.user || !imports.init || !imports.status || !imports.result || !imports.abort || !imports.term) {
++        debugPrint("PS5 text dialog: native imports unavailable\n");
++        return TextDialogResult::Unavailable;
++    }
++
++    params = {};
++    int rc = imports.user(&params.userId);
++    if (rc != 0) {
++        debugPrint("PS5 text dialog: no foreground user (%d)\n", rc);
++        return TextDialogResult::Unavailable;
++    }
++
++    std::size_t length = 0;
++    for (; length < sizeof(titleBuffer) / sizeof(titleBuffer[0]) - 1 && title[length] != 0; ++length) {
++        titleBuffer[length] = title[length];
++    }
++    titleBuffer[length] = 0;
++    length = 0;
++    for (std::size_t i = 0; i < capacity - 1 && text[i] != '\0'; ++i) {
++        auto ch = static_cast<unsigned char>(text[i]);
++        if (isLegacyText(ch)) {
++            inputBuffer[length++] = ch;
++        }
++    }
++    inputBuffer[length] = 0;
++    params.title = titleBuffer;
++    params.inputTextBuffer = inputBuffer;
++    params.maxTextLength = static_cast<std::uint32_t>(capacity - 1);
++    params.type = 1; // Basic Latin keyboard.
++
++    renderPresent();
++    rc = imports.init(&params, nullptr);
++    if (rc != 0) {
++        debugPrint("PS5 text dialog: init failed (%d)\n", rc);
++        return TextDialogResult::Unavailable;
++    }
++    active = true;
++
++    bool accepted = false;
++    for (;;) {
++        // Keep system events moving but do not run CE's gameplay input pump.
++        // The normal pump still receives the quit event after modal cleanup.
++        SDL_PumpEvents();
++        if (SDL_HasEvent(SDL_QUIT)) {
++            imports.abort();
++            break;
++        }
++        const int status = imports.status();
++        if (status == ime::Finished) {
++            ime::Result result {};
++            rc = imports.result(&result);
++            if (rc != 0) {
++                debugPrint("PS5 text dialog: result failed (%d)\n", rc);
++            }
++            accepted = rc == 0 && result.outcome == ime::Ok;
++            break;
++        }
++        if (status != ime::Running) {
++            debugPrint("PS5 text dialog: unexpected status (%d)\n", status);
++            imports.abort();
++            break;
++        }
++        renderPresent();
++        SDL_Delay(16);
++    }
++
++    rc = imports.term();
++    controllerSuspend(); // Require release of any pad buttons held at close.
++    if (rc != 0) {
++        debugPrint("PS5 text dialog: terminate failed (%d)\n", rc);
++        return TextDialogResult::Canceled;
++    }
++    active = false;
++    if (!accepted) {
++        return TextDialogResult::Canceled;
++    }
++
++    length = 0;
++    for (std::size_t i = 0; i < capacity - 1 && inputBuffer[i] != 0; ++i) {
++        if (isLegacyText(inputBuffer[i])) {
++            text[length++] = static_cast<char>(inputBuffer[i]);
++        }
++    }
++    text[length] = '\0';
++    return TextDialogResult::Accepted;
++}
++
++} // namespace fallout::ps5
+diff --git a/src/platform/ps5/text_dialog.h b/src/platform/ps5/text_dialog.h
+new file mode 100644
+index 0000000..5a654f0
+--- /dev/null
++++ b/src/platform/ps5/text_dialog.h
+@@ -0,0 +1,20 @@
++#ifndef FALLOUT_PS5_TEXT_DIALOG_H
++#define FALLOUT_PS5_TEXT_DIALOG_H
++
++#include <cstddef>
++
++namespace fallout::ps5 {
++
++enum class TextDialogResult {
++    Accepted,
++    Canceled,
++    Unavailable,
++};
++
++// Main-thread only. capacity includes the terminator. Text is replaced only
++// on Accepted. Unavailable means the system dialog never opened.
++TextDialogResult requestTextDialog(const char16_t* title, char* text, std::size_t capacity);
++
++} // namespace fallout::ps5
++
++#endif
