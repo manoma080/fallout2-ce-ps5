@@ -45,7 +45,7 @@ fi
 # The launcher icon is user-supplied generated artwork: an exact 512x512 8-bit
 # RGB PNG with a pinned SHA-256. The staging script pins the same digest and
 # re-checks the copy it puts in the title, so the shipped icon is that file.
-icon_sha256=6a5a5e1ac888a48832051b3158795c1f590bd5be3bc8a8d13c9c541e4b2c27e0
+icon_sha256=7a6720c5ad6f08a641b9fd996682e438d59b15d73e8e0b7e9a8b9b262956edf4
 python3 - "$engine/ps5/sce_sys/icon0.png" "$icon_sha256" <<'PY'
 from pathlib import Path
 import hashlib
@@ -69,6 +69,12 @@ grep -Fq 'resolution_x=1920' "$engine/ps5/display-override.cfg"
 grep -Fq 'resolution_y=1080' "$engine/ps5/display-override.cfg"
 grep -Fq 'scale=2' "$engine/ps5/display-override.cfg"
 grep -Fq "'fallout2/display-override.cfg'" "$engine/ps5/stage.sh"
+
+# The staged title also ships the commented control override; test-controller
+# loads it and proves it parses cleanly to the shipped bindings.
+test -f "$engine/ps5/control-override.cfg"
+grep -Fq "'fallout2/control-override.cfg'" "$engine/ps5/stage.sh"
+grep -Fq 'cp "$ps5/control-override.cfg" "$stage/fallout2/"' "$engine/ps5/stage.sh"
 
 # Nothing machine-specific may reach the generated tree.
 if grep -rIq -E '\$HOME/\.hermes|ps5-dev/vulkan-study|/home/[a-z]' "$engine/ps5/README.md"; then
