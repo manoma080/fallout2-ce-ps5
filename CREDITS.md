@@ -55,12 +55,5 @@ port reimplements the behaviour instead.
 | --- | --- |
 | Clang/LLVM 22.1.8 (Fedora 44) | Cross compiler in `ps5-radv-build:fc44-link`; LLVM runtime components retain their upstream Apache-2.0-with-LLVM-exception terms. |
 | CMake + Ninja | Build system. |
-| Python 3 | Host tests, package validation, `tools/make-icon.py`. |
+| Python 3 | Host tests, package validation. |
 | SDL2 (host) | Running the input/storage regressions on Linux with a virtual controller. |
-
-## Artwork
-
-`sce_sys/icon0.png` is original artwork generated from `tools/make-icon.py`. It
-is a procedural still life (dusk sky, ruined skyline, cracked ground, riveted
-vault-door cog). It contains no Fallout artwork, logo, character, typeface or
-recoloured official asset, and it is reproducible byte-for-byte from the script.

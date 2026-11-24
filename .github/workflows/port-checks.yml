@@ -55,7 +55,7 @@ jobs:
           for file in LICENSE NOTICE.md CREDITS.md docs/privacy-audit.md; do
             test -s "$file"
           done
-          # No committed binaries other than the generated launcher icon.
+          # No committed binaries other than the user-supplied launcher icon.
           if git ls-files | grep -E '\.(zip|pkg|dat|exe|dll|bin|prx|self)$'; then
             echo 'a build artifact or game data file is committed' >&2
             exit 1
