@@ -1,0 +1,115 @@
+diff --git a/ps5/build.sh b/ps5/build.sh
+index 046d091..0a4f436 100644
+--- a/ps5/build.sh
++++ b/ps5/build.sh
+@@ -13,6 +13,7 @@ sdl="$sources/SDL-$sdl_pin"
+ printf '%s  %s\n' 869cf9d26ae7ff9f73c05762f0a5cc988655d90bd7ce9167c4d4e0d76634dd31 "$sources/SDL.tar.gz" | sha256sum --check --strict
+ [[ -f "$sdl/.fallout-patched" ]] || { echo 'Apply the three SDL patches using the host preparation step in ps5/README.md.' >&2; exit 1; }
+ controller_patch="$ps5/patches/sdl/0004-ps5-expose-physical-pad-connection.patch"
++keyboard_patch="$ps5/patches/sdl/0005-ps5-disable-native-keyboard-ime.patch"
+ (
+     cd "$sdl"
+     # Treat the dependency as standalone; don't let git discover the CE checkout.
+@@ -20,6 +21,9 @@ controller_patch="$ps5/patches/sdl/0004-ps5-expose-physical-pad-connection.patch
+     if ! git apply --unidiff-zero --check --reverse "$controller_patch" 2>/dev/null; then
+         git apply --unidiff-zero "$controller_patch"
+     fi
++    if ! git apply --check --reverse "$keyboard_patch" 2>/dev/null; then
++        git apply "$keyboard_patch"
++    fi
+ )
+ 
+ bash "$ps5/tools/build-runtime.sh"
+diff --git a/ps5/patches/sdl/0005-ps5-disable-native-keyboard-ime.patch b/ps5/patches/sdl/0005-ps5-disable-native-keyboard-ime.patch
+new file mode 100644
+index 0000000..991bbe0
+--- /dev/null
++++ b/ps5/patches/sdl/0005-ps5-disable-native-keyboard-ime.patch
+@@ -0,0 +1,47 @@
++Subject: [PATCH] ps5: omit optional keyboard and IME hooks for Fallout
++
++The native title faults during sceKeyboardInit at video device creation.
++Leave the optional keyboard archive member unreferenced: do not start,
++poll or advertise the keyboard/IME backend. Retain pad, remote and video.
++
++diff --git a/src/video/ps5/SDL_ps5video.c b/src/video/ps5/SDL_ps5video.c
++--- a/src/video/ps5/SDL_ps5video.c
+++++ b/src/video/ps5/SDL_ps5video.c
++@@ -26,7 +26,6 @@
++ #include <errno.h>
++ 
++ #include "SDL_ps5video.h"
++-#include "SDL_ps5keyboard.h"
++ #include "SDL_ps5remote.h"
++ #include "SDL_ps5osmesa.h"
++ 
++@@ -308,7 +307,6 @@
++ 
++ static void PS5_PumpEvents(_THIS)
++ {
++-    PS5_Keyboard_PumpEvents();
++     PS5_Remote_PumpEvents();
++ }
++ 
++@@ -329,9 +327,8 @@
++         return NULL;
++     }
++ 
+++    /* The Fallout native title does not load the keyboard/IME services. */
++     PS5_Remote_Init();
++-    PS5_Keyboard_Init();
++-    PS5_Keyboard_Open();
++ 
++     device->VideoInit = PS5_VideoInit;
++     device->VideoQuit = PS5_VideoQuit;
++@@ -343,10 +340,6 @@
++     device->CreateWindowFramebuffer = PS5_CreateWindowFramebuffer;
++     device->UpdateWindowFramebuffer = PS5_UpdateWindowFramebuffer;
++     device->DestroyWindowFramebuffer = PS5_DestroyWindowFramebuffer;
++-    device->HasScreenKeyboardSupport = PS5_HasScreenKeyboardSupport;
++-    device->ShowScreenKeyboard = PS5_ShowScreenKeyboard;
++-    device->HideScreenKeyboard = PS5_HideScreenKeyboard;
++-    device->IsScreenKeyboardShown = PS5_IsScreenKeyboardShown;
++     device->free = PS5_DestroyDevice;
++ 
++ #ifdef SDL_VIDEO_OPENGL_OSMESA
+diff --git a/ps5/test-keyboard-link.sh b/ps5/test-keyboard-link.sh
+new file mode 100755
+index 0000000..47ae870
+--- /dev/null
++++ b/ps5/test-keyboard-link.sh
+@@ -0,0 +1,34 @@
++#!/usr/bin/env bash
++# Check the actual PS5 link, not the host SDL backend.
++set -euo pipefail
++ps5=$(cd -- "$(dirname -- "$0")" && pwd)
++pie=${1:-"$ps5/build/engine/fallout2-ce.pie"}
++
++symbols=$(readelf --wide --syms "$pie")
++needed=$(readelf --wide --dynamic "$pie")
++create=$(objdump --disassemble=PS5_CreateDevice "$pie")
++pump=$(objdump --disassemble=PS5_PumpEvents "$pie")
++
++failed=0
++if grep -E ' (sceKeyboard|sceImeDialog|PS5_Keyboard_|PS5_(Has|Show|Hide|Is)ScreenKeyboard)' <<< "$symbols"; then
++    echo 'Unexpected native keyboard/IME symbols in PS5 PIE' >&2
++    failed=1
++fi
++if grep -E 'NEEDED.*libSce(Keyboard|ImeDialog)\.' <<< "$needed"; then
++    echo 'Unexpected keyboard/IME library dependency in PS5 PIE' >&2
++    failed=1
++fi
++if grep -E 'Keyboard|ImeDialog' <<< "$create"$'\n'"$pump"; then
++    echo 'Unexpected keyboard/IME reference in PS5 device startup or event pump' >&2
++    failed=1
++fi
++# Positive controls: do not accept an empty/disconnected backend or wrong PIE.
++grep -q '<PS5_Remote_Init>' <<< "$create"
++grep -q '<PS5_Remote_PumpEvents>' <<< "$pump"
++grep -q ' PS5_UpdateWindowFramebuffer$' <<< "$symbols"
++grep -q ' SDL_PS5JoystickConnected$' <<< "$symbols"
++for lib in AudioOut Pad VideoOut; do
++    grep -q "NEEDED.*libSce${lib}\.sprx" <<< "$needed"
++done
++(( failed == 0 ))
++echo 'PS5 keyboard link regression passed (keyboard/IME absent; remote, pad, VideoOut and AudioOut retained)'

@@ -1,0 +1,723 @@
+diff --git a/ps5/README.md b/ps5/README.md
+index 91f0d3c..3b9013f 100644
+--- a/ps5/README.md
++++ b/ps5/README.md
+@@ -39,6 +39,7 @@ Image ID `sha256:6b8bf9d8a282e58200cf80d0e8474ddfb4debf38204054b9c9de57c63315f37
+ ### Controller
+ 
+ - Left stick moves the pointer (radial deadzone, edge clamp); hold R3 for slower movement. Cross and Circle are left/right mouse buttons, including holds and drags.
++- Circle doubles as Back/Cancel, mirroring jaca772's PS4 port: in the world and during combat it is the right mouse button (cursor-mode cycling, drags), but whenever a modal screen owns the screen it sends Escape instead - one action per press, never both. The decision uses the same `GameMode` flags the engine sets for those screens: pipboy, character sheet (editor), skilldex, automap, options, save/load, preferences, help, dialogue, use-item and the world map all close on Escape. Inventory, barter and loot keep the right mouse button because that is what cycles their cursor to "examine" (barter wins over its parent dialogue); close those with Square/Done or Options/Escape. The called-shot (VATS) window is a raw modal that sets no `GameMode`, so it is covered by a dedicated `combatCalledShotIsActive` flag. Like the reference, a plain view with no `GameMode` flag keeps the right button, so gameplay never receives Escape. One deliberate extension: before a game is loaded the main menu's own sub-screens (options, load, preferences, help) also get Back, because they handle Escape already; the main menu itself has no flag and stays a mouse screen. A physical mouse keeps its own right button in every screen.
+ - Right stick pans the local isometric map in eight directions during exploration and the player's combat turn, without moving the pointer. Holding it requests one step per eligible gameplay update; the engine's shared 33 ms scroll cooldown and normal map bounds still apply. Edge scrolling takes priority. Menus, dialogue, world map and automap do not use this control. Let the stick return to center to rearm it after focus loss or pad disconnect.
+ - One press per hold: Square = Enter, Triangle = inventory, L1 = character, R1 = Pip-Boy, Options = Escape, D-pad = arrow keys, touchpad click = Space. Shortcuts have the same meaning as their keys in the current CE screen. No touch-surface gestures or multiplayer pad routing.
+ - `bash ps5/test-controller.sh` runs the portable model and CE input seam on Linux with SDL2 development headers and a host C++17 compiler. It uses a virtual SDL game controller, a stand-in for the native physical-connection flag, and test doubles for gameplay state and the map scroll destination. `ps5/build.sh` applies the controller SDL patch automatically if a previously prepared SDL source cache still has only the base patches.
+@@ -61,20 +62,37 @@ Image ID `sha256:6b8bf9d8a282e58200cf80d0e8474ddfb4debf38204054b9c9de57c63315f37
+ - `bash ps5/test-text-dialog.sh` exercises the production adapter on Linux with fake Sony exports, a fake keyboard-presence source and real SDL event handling. `bash ps5/test-keyboard-link.sh` inspects the PS5 PIE for the three editor call sites, native IME imports, module-load ordering and absence of SDL keyboard startup and polling.
+ - Console validation is still required: edit and accept a name, then reopen and cancel; save with a distinct description, cancel an overwrite, and verify the original description and save survive a full quit/relaunch. Try both `.GCD` and `.TXT`, including cancel, selection from the list, and overwrite confirmation. Check that closing the modal does not click or trigger a shortcut in the game.
+ 
+-### Display override (optional)
++### Display override / interface scale
+ 
+-The title reads `/app0/fallout2/display-override.cfg` at video startup. In the prior FTP-tested title layout this is `fallout2/display-override.cfg` beside `master.dat` and `critter.dat` under `/data/homebrew/PPSA99742/`. Use a small plain-text file containing only:
++The PS5 VideoOut backend exposes one fixed 1920x1080 surface (`ps5/SDL` `PS5_VideoInit`). CE renders the whole game - including the 640x480 fixed screens such as Preferences, the character sheet and the options menu - into a logical framebuffer of `resolution / scale`, and SDL's software renderer stretches that texture onto the panel. A CE pixel therefore covers `1920 / logical_width` panel pixels, and the logical size alone decides how large the interface looks. This is why those screens get smaller as the configured resolution grows: at 1920x1080 logical they are drawn 1:1 in a 1920x1080 buffer and occupy only a third of the screen width.
++
++The title now ships `fallout2/display-override.cfg` beside the game data (`/app0/fallout2/display-override.cfg`):
+ 
+ ```ini
+ [screen]
+ resolution_x=1920
+ resolution_y=1080
+-scale=1
++scale=2
+ ```
+ 
+-The three lowercase keys are required exactly once. Blank lines, spaces/tabs, CRLF, and `#` or `;` comments are allowed. Values are decimal integers; the requested size cannot exceed 1920×1080, scale must be 1–4, and dividing both dimensions by scale must leave at least 640×480 logical pixels. A missing or invalid file leaves normal settings in effect; no values are copied into `/download0/fallout2/fallout2.cfg`. Remove the override and relaunch to restore the normal display settings. Saves and all other settings are unaffected. The optional file is not in the title ZIP.
++That is a 960x540 logical framebuffer upscaled 2x: the same widescreen world view, interface and text twice the size of the 1920x1080 case, near the original 640x480 look. Measured with `bash ps5/test-display-scale.sh` on a 1920x1080 software-rendered surface:
++
++| logical framebuffer | interface/text scale | panel coverage |
++| --- | --- | --- |
++| 1920x1080 (`scale=1`) | 1.0x | full, smallest text |
++| 1600x900 | 1.2x | full |
++| 1280x720 (`scale=1`) | 1.5x | full |
++| 960x540 (`scale=2`) | 2.0x | full, shipped default |
++| 800x600 | 1.8x | 1440x1080, 4:3 side bars |
++| 640x480 (`scale=1`) | 2.25x | 1440x1080, 4:3 side bars |
++
++`scale` only divides the requested resolution, and the override requires 640x480 or more logical pixels, so at 1080p only `scale=1` (1920x1080) and `scale=2` (960x540) are accepted; `scale=3` would be 640x360 and the whole file is rejected as invalid. Any other factor is still reachable by setting `resolution_x/y` directly (for example 1200x675 for 1.6x). Integer factors keep the nearest-neighbour upscale crisp; 1.5x and 1.2x look softer on text.
++
++The three lowercase keys are required exactly once. Blank lines, spaces/tabs, CRLF, and `#` or `;` comments are allowed. Values are decimal integers; the requested size cannot exceed 1920x1080, scale must be 1-4, and dividing both dimensions by scale must leave at least 640x480 logical pixels. A missing or invalid file leaves normal settings in effect; no values are copied into `/download0/fallout2/fallout2.cfg`. Delete the shipped file (or edit it) to go back to whatever `[screen]` in `fallout2.cfg` says; the reinstall puts the default back. Saves and all other settings are unaffected.
++
++This is a whole-framebuffer scale, not a per-widget UI scale. It is the only knob CE has: the fixed 640x480 screens have no scale-aware layout, so a genuine UI-scale setting would mean rendering those screens into an offscreen buffer and upscaling every draw call - an engine rewrite that is not part of this port. Upstream CE's `[screen] scale` is this same mechanism (the `f2_res.ini` `SCALE_2X` key migrates into it); `f2_res.dat` is used only for high-resolution art assets.
+ 
+-`bash ps5/test-display-override.sh` exercises the real PS5-conditional video initialization with host SDL2's dummy video driver. On hardware, check the `display override` and `display logical=... window=... renderer_output=...` startup lines after relaunch. Check widescreen **in gameplay**, controller pointer alignment, and UI legibility; intro/menu art may still show bars. The override changes CE's framebuffer, not the console's HDMI mode.
++`bash ps5/test-display-override.sh` exercises the real PS5-conditional video initialization with host SDL2's dummy video driver and checks that the shipped file yields 960x540. `bash ps5/test-display-scale.sh` measures the logical-to-panel mapping above. On hardware, check the `display override` and `display logical=... window=... renderer_output=...` startup lines after relaunch, then check widescreen gameplay, controller pointer alignment and UI legibility in Preferences, the character sheet and dialogue.
+ 
+ ### Core
+ 
+diff --git a/ps5/display-override.cfg b/ps5/display-override.cfg
+new file mode 100644
+index 0000000..45a967b
+--- /dev/null
++++ b/ps5/display-override.cfg
+@@ -0,0 +1,12 @@
++# Fallout 2 CE on PS5.
++#
++# VideoOut is a fixed 1920x1080 surface, so the logical framebuffer size
++# (resolution / scale) decides how large the fixed-size interface appears:
++# CE draws menus, the character sheet and text at 1:1 and SDL upscales the
++# framebuffer. scale=2 renders at 960x540 and doubles every CE pixel, close to
++# the original 640x480 look and legible from a couch. See ps5/README.md for
++# measured alternatives. Delete this file to use [screen] from fallout2.cfg.
++[screen]
++resolution_x=1920
++resolution_y=1080
++scale=2
+diff --git a/ps5/stage.sh b/ps5/stage.sh
+index 12de474..a35a4a7 100644
+--- a/ps5/stage.sh
++++ b/ps5/stage.sh
+@@ -26,7 +26,7 @@ mkdir -p "$output"
+ work=$(mktemp -d "$output/.stage.XXXXXX")
+ trap 'rm -rf -- "$work"' EXIT
+ stage="$work/$title"
+-mkdir -p "$stage/sce_sys" "$stage/sce_module" "$stage/licenses"
++mkdir -p "$stage/sce_sys" "$stage/sce_module" "$stage/licenses" "$stage/fallout2"
+ (cd "$native/runtime" && sha256sum --check --strict libc.prx.sha256)
+ "$tool" self --sign --in "$input" --out "$stage/eboot.bin" --magic 0x1D3D154F
+ "$tool" self --inspect --file "$stage/eboot.bin" >"$work/self-inspect.txt"
+@@ -51,6 +51,8 @@ assert expected == got, 'SELF extraction changed bytes outside the standalone SC
+ PY
+ cp "$native/runtime/libc.prx" "$stage/sce_module/"
+ cp "$param" "$stage/sce_sys/"
++# Default display policy: 960x540 logical upscaled 2x on the fixed 1080p panel.
++cp "$ps5/display-override.cfg" "$stage/fallout2/"
+ cp "$icon" "$stage/sce_sys/"
+ cp "$ps5/../LICENSE.md" "$stage/licenses/Fallout2-CE.txt"
+ cp "$ps5/LICENSE.OpenRCT2-PS5" "$stage/licenses/OpenRCT2-PS5.txt"
+@@ -64,8 +66,10 @@ cp "$ps5/NOTICES.md" "$stage/licenses/"
+ python3 - "$work" "$title" <<'PY'
+ import pathlib, sys, zipfile
+ root, title = pathlib.Path(sys.argv[1]), sys.argv[2]
+-# Explicit allowlist: no game data, cfg, saves or build tree.
+-paths = ['eboot.bin', 'sce_module/libc.prx', 'sce_sys/param.json', 'sce_sys/icon0.png']
++# Explicit allowlist: no game data, user cfg, saves or build tree. The one
++# shipped cfg is the display override that sits beside the user's game data.
++paths = ['eboot.bin', 'sce_module/libc.prx', 'sce_sys/param.json', 'sce_sys/icon0.png',
++    'fallout2/display-override.cfg']
+ paths += ['licenses/' + name for name in (
+     'Fallout2-CE.txt', 'OpenRCT2-PS5.txt', 'PS5_Vulkan.txt', 'SDL2.txt',
+     'zlib.txt', 'fpattern.txt', 'lodepng.txt', 'stb_vorbis.txt', 'NOTICES.md')]
+diff --git a/ps5/test-display-override.sh b/ps5/test-display-override.sh
+index c6b93f3..0263d5d 100644
+--- a/ps5/test-display-override.sh
++++ b/ps5/test-display-override.sh
+@@ -1,6 +1,7 @@
+ #!/usr/bin/env bash
+ set -euo pipefail
+ cd -- "$(dirname -- "$0")/.."
++root=$PWD
+ tmp=$(mktemp -d)
+ trap 'rm -rf -- "$tmp"' EXIT
+ mkdir -p "$tmp/assets" "$tmp/state" "$tmp/decoy"
+@@ -38,6 +39,9 @@ run 1920 1080
+ cmp display-override.cfg "$override"
+ printf '# example\r\n [screen] \r\nresolution_x = 1600 ; comment\r\nresolution_y = 1000\r\nscale = 2' >"$override"
+ run 800 500
++# The file the title ships must parse and produce a 960x540 logical framebuffer.
++cp "$root/ps5/display-override.cfg" "$override"
++run 960 540
+ 
+ for values in '1921 1080 1' '1920 1081 1' '639 480 1' '640 479 1' \
+     '1280 959 2' '1919 1080 4' '1920 1080 0' '1920 1080 5' \
+diff --git a/ps5/test-display-scale.sh b/ps5/test-display-scale.sh
+new file mode 100644
+index 0000000..ed170ff
+--- /dev/null
++++ b/ps5/test-display-scale.sh
+@@ -0,0 +1,12 @@
++#!/usr/bin/env bash
++set -euo pipefail
++cd -- "$(dirname -- "$0")/.."
++tmp=$(mktemp -d)
++trap 'rm -rf -- "$tmp"' EXIT
++read -ra sdl_cflags <<< "${SDL2_CFLAGS:-$(pkg-config --cflags sdl2)}"
++read -ra sdl_libs <<< "${SDL2_LIBS:-$(pkg-config --libs sdl2)}"
++# Host SDL2 with the dummy desktop: a 1920x1080 window surface plus the same
++# software renderer and streaming texture the PS5 title uses.
++"${CXX:-c++}" -std=c++17 -O2 -Isrc "${sdl_cflags[@]}" ps5/tests/display_scale_test.cc \
++    "${sdl_libs[@]}" -o "$tmp/test"
++SDL_VIDEODRIVER=dummy "$tmp/test"
+diff --git a/ps5/tests/controller_test.cc b/ps5/tests/controller_test.cc
+index 8dcb0f7..be5b3d6 100644
+--- a/ps5/tests/controller_test.cc
++++ b/ps5/tests/controller_test.cc
+@@ -20,6 +20,7 @@ static bool isoDisabled;
+ static bool uiDisabled;
+ static bool scrollEnabled = true;
+ static bool edgeScrolling;
++static bool calledShotActive;
+ static fallout::GameState gameState = fallout::GameState::Normal;
+ static bool simulateScrollCooldown;
+ static Uint32 tick;
+@@ -45,6 +46,34 @@ bool gameUiIsDisabled() { return uiDisabled; }
+ bool gmouse_scrolling_is_enabled() { return scrollEnabled; }
+ int _gmouse_is_scrolling() { return edgeScrolling; }
+ GameState gameGetState() { return gameState; }
++bool gGameLoaded = true;
++bool combatCalledShotIsActive() { return calledShotActive; }
++
++// Real GameMode semantics without the game binary: the counter decides whether
++// a screen is a modal, so the test drives it through the production API.
++GameMode::Flags GameMode::currentGameMode = GameMode::kNone;
++
++void GameMode::enterGameMode(GameMode::Flags gameMode)
++{
++    currentGameMode = static_cast<GameMode::Flags>(
++        static_cast<unsigned>(currentGameMode) | static_cast<unsigned>(gameMode));
++}
++
++void GameMode::exitGameMode(GameMode::Flags gameMode)
++{
++    currentGameMode = static_cast<GameMode::Flags>(
++        static_cast<unsigned>(currentGameMode) & ~static_cast<unsigned>(gameMode));
++}
++
++void GameMode::exitGameModeQuietly(GameMode::Flags gameMode)
++{
++    exitGameMode(gameMode);
++}
++
++bool GameMode::isInGameMode(GameMode::Flags gameMode)
++{
++    return (currentGameMode & gameMode) != GameMode::kNone;
++}
+ int mapScroll(int dx, int dy)
+ {
+     ++scrollRequests;
+@@ -493,6 +522,145 @@ static void testMouseMerge()
+     SDL_Quit();
+ }
+ 
++static void testCircleBack()
++{
++    assert(SDL_Init(SDL_INIT_VIDEO) == 0);
++    assert(directInputInit());
++
++    const int index = SDL_JoystickAttachVirtual(SDL_JOYSTICK_TYPE_GAMECONTROLLER,
++        SDL_CONTROLLER_AXIS_MAX, SDL_CONTROLLER_BUTTON_MAX, 0);
++    assert(index >= 0 && SDL_IsGameController(index));
++    SDL_Joystick* device = SDL_JoystickOpen(index);
++    assert(device != nullptr);
++
++    MouseData mouse {};
++    keys.clear();
++    auto read = [&]() { assert(mouseDeviceGetData(&mouse)); };
++    auto dispatch = [&]() {
++        SDL_PumpEvents();
++        ps5::controllerDispatchHotkeys(true, emit);
++    };
++    auto circle = [&](bool down) {
++        assert(SDL_JoystickSetVirtualButton(device, SDL_CONTROLLER_BUTTON_B, down) == 0);
++    };
++
++    read(); // Attach baseline: a held button is not a press.
++
++    gGameLoaded = true;
++
++    // World / combat: Circle is the right mouse button and produces nothing else.
++    auto expectRightButton = [&](GameMode::Flags mode) {
++        GameMode::enterGameMode(mode);
++        assert(!ps5::controllerCircleIsBack());
++        const auto before = keys.size();
++        circle(true);
++        read();
++        assert(mouse.buttons[1]);
++        dispatch();
++        dispatch();
++        assert(keys.size() == before && "gameplay must not receive Escape");
++        circle(false);
++        read();
++        assert(!mouse.buttons[1]);
++        GameMode::exitGameMode(mode);
++    };
++    expectRightButton(GameMode::kNone);
++    expectRightButton(GameMode::kCombat);
++    expectRightButton(GameMode::kPlayerTurn);
++    expectRightButton(GameMode::kCombat | GameMode::kPlayerTurn);
++
++    // A modal screen: one press = exactly one Escape and no right mouse button.
++    auto expectBack = [&](GameMode::Flags mode) {
++        GameMode::enterGameMode(mode);
++        assert(ps5::controllerCircleIsBack());
++        const auto before = keys.size();
++        circle(true);
++        read();
++        assert(!mouse.buttons[1] && "a modal must not get a right click");
++        dispatch();
++        assert(keys.size() == before + 1 && keys.back() == KEY_ESCAPE);
++        dispatch(); // Still held: no repeat.
++        read();
++        assert(keys.size() == before + 1);
++        circle(false);
++        read();
++        dispatch();
++        assert(keys.size() == before + 1);
++        GameMode::exitGameMode(mode);
++    };
++    expectBack(GameMode::kPipboy);
++    expectBack(GameMode::kSkilldex);
++    expectBack(GameMode::kPreferences);
++    expectBack(GameMode::kOptions);
++    expectBack(GameMode::kSaveGame);
++    expectBack(GameMode::kLoadGame);
++    expectBack(GameMode::kAutomap);
++    expectBack(GameMode::kEditor);
++    expectBack(GameMode::kDialog);
++    expectBack(GameMode::kUseOn);
++    expectBack(GameMode::kHelp | GameMode::kPipboy);
++
++    // Cursor-driven windows keep the right button so it can cycle the cursor.
++    expectRightButton(GameMode::kInventory);
++    expectRightButton(GameMode::kLoot);
++    expectRightButton(GameMode::kBarter);
++    expectRightButton(GameMode::kDialog | GameMode::kBarter);
++    expectRightButton(GameMode::kDialog | GameMode::kInventory | GameMode::kLoot);
++
++    // The called-shot (VATS) window is a raw modal with no GameMode bit.
++    calledShotActive = true;
++    expectBack(GameMode::kCombat | GameMode::kPlayerTurn);
++    calledShotActive = false;
++    expectRightButton(GameMode::kCombat | GameMode::kPlayerTurn);
++
++    // Before a game is loaded the main menu's own sub-screens still get Back;
++    // a plain menu (no GameMode) stays a mouse screen.
++    gGameLoaded = false;
++    expectRightButton(GameMode::kNone);
++    expectRightButton(GameMode::kCombat);
++    expectBack(GameMode::kOptions);
++    expectBack(GameMode::kLoadGame);
++    expectBack(GameMode::kPreferences);
++    gGameLoaded = true;
++
++    // A physical mouse still gets its right button inside a modal.
++    {
++        FakeMouse physicalMouse;
++        ps5::setExternalSource(&physicalMouse);
++        GameMode::enterGameMode(GameMode::kPipboy);
++        physicalMouse.queue({ mouseRecord(true, 0), mouseRecord(true, 2) });
++        read();
++        assert(mouse.buttons[1] && "external right button must survive the gate");
++        physicalMouse.queue({ mouseRecord(true, 0) });
++        read();
++        assert(!mouse.buttons[1]);
++        ps5::setExternalSource(nullptr);
++        GameMode::exitGameMode(GameMode::kPipboy);
++    }
++
++    // One press, one action even when the pointer is read several times and the
++    // button is released before the hotkey pump runs.
++    GameMode::enterGameMode(GameMode::kPipboy);
++    {
++        const auto before = keys.size();
++        circle(true);
++        read();
++        read();
++        circle(false);
++        read();
++        dispatch();
++        assert(keys.size() == before + 1 && keys.back() == KEY_ESCAPE);
++        dispatch();
++        assert(keys.size() == before + 1);
++    }
++    GameMode::exitGameMode(GameMode::kPipboy);
++
++    assert(SDL_JoystickDetachVirtual(index) == 0);
++    SDL_JoystickClose(device);
++    directInputFree();
++    SDL_Quit();
++}
++
+ int main()
+ {
+     testStick();
+@@ -500,5 +668,6 @@ int main()
+     testMapPanDirectionsAndRearming();
+     testInputSeam();
+     testMouseMerge();
++    testCircleBack();
+     std::puts("Controller model and CE input seam passed");
+ }
+diff --git a/ps5/tests/display_scale_test.cc b/ps5/tests/display_scale_test.cc
+new file mode 100644
+index 0000000..75969d4
+--- /dev/null
++++ b/ps5/tests/display_scale_test.cc
+@@ -0,0 +1,184 @@
++// Measures what a logical framebuffer actually costs on the fixed 1920x1080
++// PS5 VideoOut surface. CE draws the whole game - including its 640x480 fixed
++// screens - into an RGB surface of the logical size and lets SDL scale that
++// texture onto the panel, so the logical size, not the panel, decides how big
++// the interface is.
++#include <SDL.h>
++
++#include <cmath>
++#include <cstdio>
++#include <cstdlib>
++
++namespace {
++
++constexpr int kPanelWidth = 1920;
++constexpr int kPanelHeight = 1080;
++
++struct Bounds {
++    int x;
++    int y;
++    int width;
++    int height;
++    int pixels;
++};
++
++// Draws into the same kind of streaming texture CE uses and returns the
++// bounding box of everything that reached the panel.
++Bounds presentAndMeasure(SDL_Renderer* renderer, SDL_Texture* texture, SDL_Surface* frame,
++    const SDL_Rect* logicalRect)
++{
++    SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
++    SDL_RenderClear(renderer);
++
++    SDL_FillRect(frame, nullptr, SDL_MapRGB(frame->format, 0, 0, 0));
++    if (logicalRect != nullptr) {
++        SDL_FillRect(frame, logicalRect, SDL_MapRGB(frame->format, 255, 255, 255));
++    } else {
++        SDL_FillRect(frame, nullptr, SDL_MapRGB(frame->format, 255, 255, 255));
++    }
++
++    SDL_UpdateTexture(texture, nullptr, frame->pixels, frame->pitch);
++    SDL_RenderCopy(renderer, texture, nullptr, nullptr);
++    SDL_RenderPresent(renderer);
++
++    SDL_Surface* shot = SDL_CreateRGBSurfaceWithFormat(0, kPanelWidth, kPanelHeight, 32,
++        SDL_PIXELFORMAT_ABGR8888);
++    if (shot == nullptr) {
++        std::fprintf(stderr, "readback surface: %s\n", SDL_GetError());
++        std::exit(1);
++    }
++    if (SDL_RenderReadPixels(renderer, nullptr, SDL_PIXELFORMAT_ABGR8888, shot->pixels,
++            shot->pitch)
++        != 0) {
++        std::fprintf(stderr, "readback: %s\n", SDL_GetError());
++        std::exit(1);
++    }
++
++    Bounds bounds { kPanelWidth, kPanelHeight, 0, 0, 0 };
++    int maxX = -1;
++    int maxY = -1;
++    for (int y = 0; y < kPanelHeight; ++y) {
++        const Uint32* row = reinterpret_cast<const Uint32*>(
++            static_cast<const Uint8*>(shot->pixels) + y * shot->pitch);
++        for (int x = 0; x < kPanelWidth; ++x) {
++            if ((row[x] & 0xFFFFFFu) == 0) continue;
++            if (x < bounds.x) bounds.x = x;
++            if (y < bounds.y) bounds.y = y;
++            if (x > maxX) maxX = x;
++            if (y > maxY) maxY = y;
++            ++bounds.pixels;
++        }
++    }
++    if (maxX >= 0) {
++        bounds.width = maxX - bounds.x + 1;
++        bounds.height = maxY - bounds.y + 1;
++    } else {
++        bounds.x = 0;
++        bounds.y = 0;
++    }
++    SDL_FreeSurface(shot);
++    return bounds;
++}
++
++void expectNear(const char* what, int actual, int expected, int tolerance)
++{
++    if (std::abs(actual - expected) > tolerance) {
++        std::fprintf(stderr, "%s: expected %d (+/-%d), measured %d\n", what, expected, tolerance,
++            actual);
++        std::exit(1);
++    }
++}
++
++// The marker is 20x20 logical pixels, so its on-panel size is the UI scale.
++void check(SDL_Renderer* renderer, int logicalWidth, int logicalHeight, int expectX,
++    int expectY, int expectViewportWidth, int expectViewportHeight, double expectScale)
++{
++    SDL_Texture* texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ABGR8888,
++        SDL_TEXTUREACCESS_STREAMING, logicalWidth, logicalHeight);
++    SDL_Surface* frame = SDL_CreateRGBSurfaceWithFormat(0, logicalWidth, logicalHeight, 32,
++        SDL_PIXELFORMAT_ABGR8888);
++    if (texture == nullptr || frame == nullptr) {
++        std::fprintf(stderr, "logical %dx%d: %s\n", logicalWidth, logicalHeight, SDL_GetError());
++        std::exit(1);
++    }
++    if (SDL_RenderSetLogicalSize(renderer, logicalWidth, logicalHeight) != 0) {
++        std::fprintf(stderr, "logical size: %s\n", SDL_GetError());
++        std::exit(1);
++    }
++
++    const Bounds viewport = presentAndMeasure(renderer, texture, frame, nullptr);
++    if (expectX >= 0) {
++        // Only asserted for the 16:9 modes the title actually ships. Host SDL2
++        // and the pinned PS5 SDL place a mismatched aspect's viewport slightly
++        // differently; the size and scale agree on both.
++        expectNear("viewport x", viewport.x, expectX, 1);
++        expectNear("viewport y", viewport.y, expectY, 1);
++    }
++    expectNear("viewport width", viewport.width, expectViewportWidth, 2);
++    expectNear("viewport height", viewport.height, expectViewportHeight, 2);
++
++    SDL_Rect marker { 200, 200, 20, 20 };
++    const Bounds block = presentAndMeasure(renderer, texture, frame, &marker);
++    const int expectedBlock = static_cast<int>(std::lround(20 * expectScale));
++    expectNear("ui block width", block.width, expectedBlock, 2);
++    expectNear("ui block height", block.height, expectedBlock, 2);
++
++    std::printf("logical %4dx%-4d -> panel %4dx%-4d at (%3d,%3d), 20px UI block = %2dpx"
++                " (scale %.2f)\n",
++        logicalWidth, logicalHeight, viewport.width, viewport.height, viewport.x, viewport.y,
++        block.width, expectScale);
++
++    SDL_FreeSurface(frame);
++    SDL_DestroyTexture(texture);
++}
++
++} // namespace
++
++int main()
++{
++    if (SDL_Init(SDL_INIT_VIDEO) != 0) {
++        std::fprintf(stderr, "video init: %s\n", SDL_GetError());
++        return 1;
++    }
++
++    // The PS5 driver exposes a single 1920x1080 ABGR8888 display mode and the
++    // window surface is that framebuffer. Reproduce it with a software
++    // renderer, exactly as the title does.
++    SDL_Window* window = SDL_CreateWindow("display scale", SDL_WINDOWPOS_UNDEFINED,
++        SDL_WINDOWPOS_UNDEFINED, kPanelWidth, kPanelHeight, SDL_WINDOW_HIDDEN);
++    if (window == nullptr) {
++        std::fprintf(stderr, "window: %s\n", SDL_GetError());
++        return 1;
++    }
++    SDL_Renderer* renderer = SDL_CreateRenderer(window, -1, SDL_RENDERER_SOFTWARE);
++    if (renderer == nullptr) {
++        std::fprintf(stderr, "renderer: %s\n", SDL_GetError());
++        return 1;
++    }
++    int windowWidth = 0;
++    int windowHeight = 0;
++    SDL_GetWindowSize(window, &windowWidth, &windowHeight);
++    if (windowWidth != kPanelWidth || windowHeight != kPanelHeight) {
++        std::fprintf(stderr, "window is %dx%d, expected %dx%d\n", windowWidth, windowHeight,
++            kPanelWidth, kPanelHeight);
++        return 1;
++    }
++
++    // UI at native panel size (the "small interface" case).
++    check(renderer, 1920, 1080, 0, 0, 1920, 1080, 1.0);
++    // Midway: 1.5x UI, still 16:9, no bars.
++    check(renderer, 1280, 720, 0, 0, 1920, 1080, 1.5);
++    // scale=2 in display-override.cfg at 1080p: 960x540, 2x UI.
++    check(renderer, 960, 540, 0, 0, 1920, 1080, 2.0);
++    // 4:3 and 5:4 logical framebuffers keep their aspect: 1440x1080 with bars.
++    check(renderer, 640, 480, -1, -1, 1440, 1080, 2.25);
++    check(renderer, 800, 600, -1, -1, 1440, 1080, 1.8);
++    // 3x at 1080p would need 640x360, which the override rejects (min 480 high).
++    check(renderer, 640, 360, 0, 0, 1920, 1080, 3.0);
++
++    SDL_DestroyRenderer(renderer);
++    SDL_DestroyWindow(window);
++    SDL_Quit();
++    std::puts("PS5 logical-size UI scaling measurements passed");
++    return 0;
++}
+diff --git a/src/combat.cc b/src/combat.cc
+index 4339cff..6000439 100644
+--- a/src/combat.cc
++++ b/src/combat.cc
+@@ -1932,6 +1932,14 @@ static Object* gCalledShotCritter;
+ // 0x56D374 call_win
+ static int gCalledShotWindow;
+ 
++// True while the called-shot modal runs. See combatCalledShotIsActive.
++static bool gCalledShotActive;
++
++bool combatCalledShotIsActive()
++{
++    return gCalledShotActive;
++}
++
+ // 0x56D378 combat_elev
+ static MapElevation _combat_elev;
+ 
+@@ -5872,6 +5880,9 @@ static int calledShotSelectHitLocation(Object* critter, HitLocation* hitLocation
+     _gmouse_disable(0);
+     gameMouseSetCursor(MOUSE_CURSOR_ARROW);
+ 
++    // Circle acts as Back (Escape) in this modal, not as the right button.
++    gCalledShotActive = true;
++
+     int eventCode;
+     while (true) {
+         sharedFpsLimiter.mark();
+@@ -5894,6 +5905,8 @@ static int calledShotSelectHitLocation(Object* critter, HitLocation* hitLocation
+         sharedFpsLimiter.throttle();
+     }
+ 
++    gCalledShotActive = false;
++
+     _gmouse_enable();
+ 
+     if (gameUiWasDisabled) {
+diff --git a/src/combat.h b/src/combat.h
+index 96706a0..4a02214 100644
+--- a/src/combat.h
++++ b/src/combat.h
+@@ -79,6 +79,11 @@ void combatSetFo1HitChance(bool enabled);
+ void combatResetFo1HitChance();
+ Attack* combat_get_data();
+ 
++// True while the called-shot (VATS) body-part window runs its own input loop.
++// It is a raw modal: it sets no GameMode flag, so the pad needs a direct
++// predicate to decide that Circle means Back there too.
++bool combatCalledShotIsActive();
++
+ static inline bool isInCombat()
+ {
+     return (gCombatState & COMBAT_STATE_IN_COMBAT) != 0;
+diff --git a/src/platform/ps5/controller.cc b/src/platform/ps5/controller.cc
+index 3d3e6ef..b4d5f1e 100644
+--- a/src/platform/ps5/controller.cc
++++ b/src/platform/ps5/controller.cc
+@@ -1,5 +1,6 @@
+ #include "platform/ps5/controller.h"
+ 
++#include "combat.h"
+ #include "debug.h"
+ #include "dinput.h"
+ #include "game.h"
+@@ -23,6 +24,7 @@ Pad pad;
+ MapPan mapPan;
+ Uint32 lastTick;
+ std::uint32_t pendingPresses;
++bool pendingBack;
+ double pointerScaleX = 1;
+ double pointerScaleY = 1;
+ double remainderX;
+@@ -48,6 +50,38 @@ constexpr struct Binding {
+     { SDL_CONTROLLER_BUTTON_TOUCHPAD, Touch, KEY_SPACE },
+ };
+ 
++// Back/close decision for Circle. Mirrors jaca772's PS4 port: every modal
++// screen (pipboy, character, skilldex, automap, options, save/load, dialogue,
++// ...) sets a GameMode flag via ScopedGameMode and closes on Escape, whereas
++// the plain map view only carries kCombat/kPlayerTurn. Inventory, barter and
++// loot are cursor-driven, so there Circle keeps the right mouse button.
++bool circleIsBack()
++{
++    // The called-shot window is a raw modal that enters no GameMode.
++    if (combatCalledShotIsActive()) {
++        return true;
++    }
++
++    const auto mode = GameMode::getCurrentGameMode();
++    const auto modal = mode & ~(GameMode::kCombat | GameMode::kPlayerTurn);
++    if (modal == GameMode::kNone) {
++        return false;
++    }
++
++    if (!gGameLoaded) {
++        // Before a game is loaded only the main menu's own sub-screens exist.
++        // They handle Escape already, and nothing else may be treated as a
++        // modal there.
++        const auto mainMenuScreens = GameMode::kOptions | GameMode::kLoadGame
++            | GameMode::kSaveGame | GameMode::kPreferences | GameMode::kHelp;
++        return (modal & mainMenuScreens) != GameMode::kNone;
++    }
++
++    // Barter is a sub-screen of dialog, so its bit has to win over kDialog.
++    const auto cursorModes = GameMode::kInventory | GameMode::kBarter | GameMode::kLoot;
++    return (modal & cursorModes) == GameMode::kNone;
++}
++
+ Frame poll()
+ {
+     const Uint32 now = SDL_GetTicks();
+@@ -104,15 +138,24 @@ Frame poll()
+     }
+ 
+     auto frame = pad.update(sample, elapsed);
++    const bool back = gProgramIsActive && circleIsBack();
+     if (gProgramIsActive) {
+         // Held state is per source: OR keeps a drag alive while either the pad
+         // or the mouse still holds the button.
+         frame.left = frame.left || external.left;
+         frame.right = frame.right || external.right;
++        if (back) {
++            // Circle is Back here: the pad must not also leave a right button
++            // pressed in the modal. A real mouse still can.
++            frame.right = external.right;
++        }
+         if (external.wheel != 0 || external.tilt != 0) {
+             mouseDeviceAddWheel(external.tilt, external.wheel);
+         }
+     }
++    if (back && (frame.pressed & Circle) != 0) {
++        pendingBack = true;
++    }
+     pendingPresses |= frame.pressed;
+     return frame;
+ }
+@@ -169,6 +212,11 @@ void controllerReadPointer(MouseData& mouse)
+     mouse.buttons[1] = frame.right;
+ }
+ 
++bool controllerCircleIsBack()
++{
++    return circleIsBack();
++}
++
+ void controllerDispatchHotkeys(bool enabled, void (*emit)(int))
+ {
+     // Consume edges collected by either the shared event pump or direct
+@@ -176,7 +224,13 @@ void controllerDispatchHotkeys(bool enabled, void (*emit)(int))
+     poll();
+     const auto presses = pendingPresses;
+     pendingPresses = 0;
++    const bool back = pendingBack;
++    pendingBack = false;
+     if (enabled) {
++        // One Circle press is one Back; it never also becomes a click.
++        if (back) {
++            emit(KEY_ESCAPE);
++        }
+         for (const auto& binding : bindings) {
+             if (binding.key != -1 && (presses & binding.pad) != 0) {
+                 emit(binding.key);
+@@ -190,6 +244,7 @@ void controllerSuspend()
+     pad.update({}, 0);
+     mapPan = {};
+     pendingPresses = 0;
++    pendingBack = false;
+     remainderX = remainderY = 0;
+     resetExternalMouse();
+     lastTick = SDL_GetTicks();
+diff --git a/src/platform/ps5/controller.h b/src/platform/ps5/controller.h
+index 8c39124..056d4f3 100644
+--- a/src/platform/ps5/controller.h
++++ b/src/platform/ps5/controller.h
+@@ -13,6 +13,9 @@ void controllerResize(int width, int height);
+ void controllerSetPointerScale(double x, double y);
+ void controllerSetPosition(int x, int y);
+ void controllerReadPointer(MouseData& mouse);
++// Circle is the right mouse button in the world, but Back (Escape) whenever a
++// modal UI owns the screen. Mirrors the PS4 port's rule.
++bool controllerCircleIsBack();
+ void controllerDispatchHotkeys(bool enabled, void (*emit)(int));
+ void controllerPanLocalMap();
+ void controllerSuspend();

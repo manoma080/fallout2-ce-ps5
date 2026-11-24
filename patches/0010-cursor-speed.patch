@@ -1,0 +1,60 @@
+diff --git a/ps5/tests/controller_test.cc b/ps5/tests/controller_test.cc
+index 9cc6d8a..149b336 100644
+--- a/ps5/tests/controller_test.cc
++++ b/ps5/tests/controller_test.cc
+@@ -55,6 +55,31 @@ static void testStick()
+     assert(frame.x == 0 && frame.y == 0);
+ }
+ 
++static void testResolutionAwareStickSpeed()
++{
++    for (bool precision : {false, true}) {
++        const auto buttons = precision ? std::uint32_t{ps5::R3} : 0u;
++        const int expected = precision ? 9 : 25;
++        ps5::Pad pad(640, 480);
++        pad.update({true}, 0);
++        for (int width : {640, 1920, 640}) {
++            const int height = width == 640 ? 480 : 1080;
++            const int scale = width / 640;
++            pad.resize(width, height);
++            pad.setPosition(100, 100);
++            auto frame = pad.update({true, 1, 0, buttons}, 0.05);
++            assert(frame.x == 100 + scale * expected && frame.y == 100);
++            pad.setPosition(100, 100);
++            frame = pad.update({true, 0, 1, buttons}, 0.05);
++            assert(frame.x == 100 && frame.y == 100 + scale * expected);
++            pad.setPosition(100, 100);
++            frame = pad.update({true, 1, 1, buttons}, 0.05);
++            const int diagonal = static_cast<int>(scale * expected / std::sqrt(2.0));
++            assert(frame.x == 100 + diagonal && frame.y == 100 + diagonal);
++        }
++    }
++}
++
+ static void testInputSeam()
+ {
+     assert(SDL_Init(SDL_INIT_VIDEO) == 0);
+@@ -152,6 +177,7 @@ static void testInputSeam()
+ int main()
+ {
+     testStick();
++    testResolutionAwareStickSpeed();
+     testInputSeam();
+     std::puts("Controller model and CE input seam passed");
+ }
+diff --git a/src/platform/ps5/pad.h b/src/platform/ps5/pad.h
+index 2975e17..67d02f6 100644
+--- a/src/platform/ps5/pad.h
++++ b/src/platform/ps5/pad.h
+@@ -71,7 +71,10 @@ public:
+             constexpr double deadzone = 0.18;
+             if (length > deadzone && std::isfinite(seconds) && seconds > 0) {
+                 const double response = (std::min(length, 1.0) - deadzone) / (1.0 - deadzone);
+-                const double speed = ((buttons_ & R3) ? 180.0 : 500.0) * response * response;
++                // Keep horizontal sweep time consistent across logical resolutions,
++                // using one scale on both axes to preserve the stick direction.
++                const double scale = width_ / 640.0;
++                const double speed = ((buttons_ & R3) ? 180.0 : 500.0) * scale * response * response;
+                 const double movement = speed * std::min(seconds, 0.05) / length;
+                 move(x * movement, y * movement);
+             }

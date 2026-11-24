@@ -1,0 +1,1756 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index b435c16..96a9143 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -474,6 +474,8 @@ if(PS5)
+     target_compile_definitions(${EXECUTABLE_NAME} PRIVATE FALLOUT_PS5 SDL_MAIN_HANDLED)
+     target_sources(${EXECUTABLE_NAME} PRIVATE "src/platform/ps5/startup.cc")
+     target_sources(${EXECUTABLE_NAME} PRIVATE "src/platform/ps5/controller.cc")
++    target_sources(${EXECUTABLE_NAME} PRIVATE "src/platform/ps5/input_devices.cc")
++    target_sources(${EXECUTABLE_NAME} PRIVATE "src/platform/ps5/input_devices_ps5.cc")
+     target_sources(${EXECUTABLE_NAME} PRIVATE "src/platform/ps5/text_dialog.cc")
+     target_sources(${EXECUTABLE_NAME} PRIVATE "src/platform/ps5/display_override.cc")
+     target_include_directories(${EXECUTABLE_NAME} PRIVATE "src")
+diff --git a/ps5/README.md b/ps5/README.md
+index cb915f4..91f0d3c 100644
+--- a/ps5/README.md
++++ b/ps5/README.md
+@@ -40,16 +40,25 @@ Image ID `sha256:6b8bf9d8a282e58200cf80d0e8474ddfb4debf38204054b9c9de57c63315f37
+ 
+ - Left stick moves the pointer (radial deadzone, edge clamp); hold R3 for slower movement. Cross and Circle are left/right mouse buttons, including holds and drags.
+ - Right stick pans the local isometric map in eight directions during exploration and the player's combat turn, without moving the pointer. Holding it requests one step per eligible gameplay update; the engine's shared 33 ms scroll cooldown and normal map bounds still apply. Edge scrolling takes priority. Menus, dialogue, world map and automap do not use this control. Let the stick return to center to rearm it after focus loss or pad disconnect.
+-- One press per hold: Square = Enter, Triangle = inventory, L1 = character, R1 = Pip-Boy, Options = Escape, D-pad = arrow keys, touchpad click = Space. Shortcuts have the same meaning as their keys in the current CE screen. No touch-surface gestures, physical keyboard backend, or multiplayer pad routing.
++- One press per hold: Square = Enter, Triangle = inventory, L1 = character, R1 = Pip-Boy, Options = Escape, D-pad = arrow keys, touchpad click = Space. Shortcuts have the same meaning as their keys in the current CE screen. No touch-surface gestures or multiplayer pad routing.
+ - `bash ps5/test-controller.sh` runs the portable model and CE input seam on Linux with SDL2 development headers and a host C++17 compiler. It uses a virtual SDL game controller, a stand-in for the native physical-connection flag, and test doubles for gameplay state and the map scroll destination. `ps5/build.sh` applies the controller SDL patch automatically if a previously prepared SDL source cache still has only the base patches.
+ - On hardware, check main-menu clicks, an inventory drag, held right click, shortcuts in game and menus, all four screen edges, and unplug/reconnect while holding a click or shortcut. Release and press again after reconnect; the held input should not reactivate by itself. Square can test skipping movies.
+ 
++### External keyboard and mouse
++
++- `inputInit` loads system modules `0x0106` (keyboard) and `0x00a9` (mouse), resolves every import after the load, and opens both devices for the foreground user. SDL's own keyboard/IME backend stays disabled (patch 0005); the only key events are the ones this adapter pushes into SDL's queue from CE's shared input pump, so a press cannot be injected twice and menus/dialogue see the same events as gameplay.
++- Keyboard: pressed HID usages are diffed against the previous read; releases are emitted when a key disappears, on disconnect, and when the system intercepts the keyboard, so CE never keeps a key stuck. Keys already held at connect are a baseline, not input. Mapped: A–Z, 0–9, punctuation, Space, Enter, Escape, Backspace, Tab, Caps Lock, F1–F12, Insert/Home/PageUp/Delete/End/PageDown, arrows, keypad and the eight left/right Ctrl/Shift/Alt/GUI modifiers. Unmapped usages are ignored.
++- Mouse: relative 40-byte records accumulate motion between frames and move the same logical pointer as the pad. A full-screen sweep is scaled from the output to CE's logical pixels with sub-pixel remainders kept. Left and right held state is OR-ed with the pad, so releasing the mouse does not end a pad drag and releasing the pad does not end a mouse drag. Wheel/tilt are forwarded to CE's normal wheel state. A button held while plugging in is not a click. Read errors and disconnects release the mouse buttons.
++- The IME is now chosen by presence: if a keyboard has been positively detected (a valid `sceKeyboardReadState` connected report after a successful module load/open), `requestTextDialog` returns `Unavailable` and each caller keeps its in-game editor, preserving the existing length limits, cancel and validation. While presence is unknown or after a disconnect, the system on-screen keyboard is used exactly as before. Character name and save description fall back to CE's text editors; the `.GCD`/`.TXT` filename picker types directly into its filename field (1–8 DOS characters, no extension) because that screen already handles printable keys inline.
++- `bash ps5/test-external-input.sh` tests the ABI, HID mapping, edge diffing, disconnect/interception releases, mouse accumulation, presence gating and the real SDL event queue on Linux. `bash ps5/test-controller.sh` covers pointer coexistence, per-source drags, warps and scaling. `bash ps5/test-text-dialog.sh` covers the IME fallback decision. `bash ps5/test-keyboard-link.sh` checks the PS5 PIE: module ids and guarded imports after the loads, no SDL keyboard backend, the three editor call sites, and presence checking before the IME module load.
++- Hardware checks still required: type in the main menu, a character name, a save description and both save pickers; verify Backspace/Enter/Escape, Shift, arrows and F-keys; drag with the mouse while moving the pad; right-click and wheel. Unverified by the standalone probes: right-click, wheel/tilt and keyboard layouts above basic Latin. Limitations: devices are opened once at startup, so a keyboard or mouse attached after launch, or an open failure at launch, needs a relaunch; a tap shorter than one input-pump interval can be missed; in the save picker the **Edit** button becomes a no-op while a keyboard is attached (type directly in the filename field); no key text, raw device state, user ids or addresses are logged.
++
+ ### Native text dialog
+ 
+-- Manual save descriptions (29 bytes) and character names (11 bytes) still open the PS5 system on-screen keyboard as before. Existing text is prefilled; only printable ASCII is kept to match the legacy fields. Accepting a blank description is allowed; accepting a blank name does not replace the old name. Cancel never applies the edit. If the system dialog cannot open, the original CE Done/Cancel dialog remains usable without native typing.
++- Manual save descriptions (29 bytes) and character names (11 bytes) use the PS5 system on-screen keyboard unless an external keyboard is positively attached; with a keyboard they use CE's own editor with the same limits. Existing text is prefilled; only printable ASCII is kept to match the legacy fields. Accepting a blank description is allowed; accepting a blank name does not replace the old name. Cancel never applies the edit. If the system dialog cannot open, the original CE Done/Cancel dialog remains usable without native typing.
+ - In the shared character save (`.GCD`) and print/export (`.TXT`) picker, click the filename field or **Edit** with Cross to open the system keyboard. The picker does not open it automatically. Enter a basename of 1–8 DOS characters, without an extension; the game adds `.GCD` or `.TXT` after confirmation. Cancel, invalid input, or an unavailable system dialog leaves the current filename and list intact. Confirm with Done/Square or use the list and its existing double-click behavior. Overwrite confirmation is unchanged.
+-- External keyboard presence is **unknown** in this title. The pinned SDK has no validated presence query at this seam, and the previous SDL keyboard initialization could crash. The filename field therefore requires explicit opt-in to IME regardless of what is connected; the title does not initialize, poll, or claim to support direct USB/Bluetooth keyboard input.
+-- `bash ps5/test-text-dialog.sh` exercises the production adapter on Linux with fake Sony exports and real SDL event handling. `bash ps5/test-keyboard-link.sh` inspects the PS5 PIE for the three editor call sites, native IME imports, and absence of physical/SDL keyboard startup and polling.
++- External keyboard presence is detected by the adapter above. When a keyboard is positively attached the system dialog is skipped and CE's own editor is used; otherwise the system on-screen keyboard opens. Unknown presence always keeps the system keyboard, so a failed module load or a first-frame race cannot remove text entry.
++- `bash ps5/test-text-dialog.sh` exercises the production adapter on Linux with fake Sony exports, a fake keyboard-presence source and real SDL event handling. `bash ps5/test-keyboard-link.sh` inspects the PS5 PIE for the three editor call sites, native IME imports, module-load ordering and absence of SDL keyboard startup and polling.
+ - Console validation is still required: edit and accept a name, then reopen and cancel; save with a distinct description, cancel an overwrite, and verify the original description and save survive a full quit/relaunch. Try both `.GCD` and `.TXT`, including cancel, selection from the list, and overwrite confirmation. Check that closing the modal does not click or trigger a shortcut in the game.
+ 
+ ### Display override (optional)
+diff --git a/ps5/src/runtime/stubs/libSceMouse.txt b/ps5/src/runtime/stubs/libSceMouse.txt
+new file mode 100644
+index 0000000..6341dda
+--- /dev/null
++++ b/ps5/src/runtime/stubs/libSceMouse.txt
+@@ -0,0 +1,4 @@
++sceMouseInit
++sceMouseOpen
++sceMouseRead
++sceMouseClose
+diff --git a/ps5/test-controller.sh b/ps5/test-controller.sh
+index a85a7b5..3b275a2 100644
+--- a/ps5/test-controller.sh
++++ b/ps5/test-controller.sh
+@@ -11,5 +11,6 @@ read -ra sdl_cflags <<< "${SDL2_CFLAGS:-$(pkg-config --cflags sdl2)}"
+ read -ra sdl_libs <<< "${SDL2_LIBS:-$(pkg-config --libs sdl2)}"
+ "$cxx" -std=c++17 -O2 -DFALLOUT_PS5 -ffunction-sections -fdata-sections \
+     -Isrc "${sdl_cflags[@]}" ps5/tests/controller_test.cc src/dinput.cc src/platform/ps5/controller.cc \
++    src/platform/ps5/input_devices.cc \
+     -Wl,--gc-sections,--wrap=SDL_GetTicks "${sdl_libs[@]}" -o "$work/controller_test"
+ SDL_VIDEODRIVER=dummy "$work/controller_test"
+diff --git a/ps5/test-external-input.sh b/ps5/test-external-input.sh
+new file mode 100755
+index 0000000..ccaf3df
+--- /dev/null
++++ b/ps5/test-external-input.sh
+@@ -0,0 +1,13 @@
++#!/usr/bin/env bash
++# Host test for the portable external keyboard/mouse model and the SDL seam
++# that CE's input pump consumes. No Sony exports are involved.
++set -euo pipefail
++cd -- "$(dirname -- "$0")/.."
++work=$(mktemp -d)
++trap 'rm -rf -- "$work"' EXIT
++read -ra sdl_cflags <<< "${SDL2_CFLAGS:-$(pkg-config --cflags sdl2)}"
++read -ra sdl_libs <<< "${SDL2_LIBS:-$(pkg-config --libs sdl2)}"
++"${CXX:-c++}" -std=c++17 -Wall -Wextra -Werror -O2 -Isrc "${sdl_cflags[@]}" \
++    ps5/tests/input_devices_test.cc src/platform/ps5/input_devices.cc "${sdl_libs[@]}" \
++    -o "$work/input-devices"
++SDL_VIDEODRIVER=dummy "$work/input-devices"
+diff --git a/ps5/test-keyboard-link.sh b/ps5/test-keyboard-link.sh
+index 64524c8..561c8dd 100644
+--- a/ps5/test-keyboard-link.sh
++++ b/ps5/test-keyboard-link.sh
+@@ -1,5 +1,9 @@
+ #!/usr/bin/env bash
+ # Check the actual PS5 link, not the host SDL backend.
++#
++# The title now imports the physical keyboard and mouse after loading their
++# system modules. This asserts the guarded shape of that integration and keeps
++# the SDL keyboard backend (the old crash path) out of the PIE.
+ set -euo pipefail
+ ps5=$(cd -- "$(dirname -- "$0")" && pwd)
+ pie=${1:-"$ps5/build/engine/fallout2-ce.pie"}
+@@ -10,12 +14,8 @@ create=$(objdump --disassemble=PS5_CreateDevice "$pie")
+ pump=$(objdump --disassemble=PS5_PumpEvents "$pie")
+ 
+ failed=0
+-if grep -E ' (sceKeyboard|PS5_Keyboard_|PS5_(Has|Show|Hide|Is)ScreenKeyboard)' <<< "$symbols"; then
+-    echo 'Unexpected physical keyboard or SDL keyboard backend symbols in PS5 PIE' >&2
+-    failed=1
+-fi
+-if grep -E 'NEEDED.*libSceKeyboard\.' <<< "$needed"; then
+-    echo 'Unexpected physical keyboard library dependency in PS5 PIE' >&2
++if grep -E ' (PS5_Keyboard_|PS5_(Has|Show|Hide|Is)ScreenKeyboard)' <<< "$symbols"; then
++    echo 'Unexpected SDL keyboard backend symbols in PS5 PIE' >&2
+     failed=1
+ fi
+ if grep -E 'Keyboard|ImeDialog' <<< "$create"$'\n'"$pump"; then
+@@ -27,15 +27,28 @@ grep -q '<PS5_Remote_Init>' <<< "$create"
+ grep -q '<PS5_Remote_PumpEvents>' <<< "$pump"
+ grep -q ' PS5_UpdateWindowFramebuffer$' <<< "$symbols"
+ grep -q ' SDL_PS5JoystickConnected$' <<< "$symbols"
+-for lib in AudioOut Pad VideoOut; do
++for lib in AudioOut Pad VideoOut Sysmodule UserService; do
+     grep -q "NEEDED.*libSce${lib}\.sprx" <<< "$needed"
+ done
++# The keyboard and mouse are imported only from their own system modules.
++grep -q 'NEEDED.*libSceKeyboard\.sprx' <<< "$needed"
++grep -q 'NEEDED.*libSceMouse\.prx' <<< "$needed"
++for fn in Init Open ReadState Close; do
++    grep -E -q " UND +sceKeyboard${fn}$" <<< "$symbols"
++done
++for fn in Init Open Read Close; do
++    grep -E -q " UND +sceMouse${fn}$" <<< "$symbols"
++done
++grep -E -q " UND +sceUserServiceInitialize$" <<< "$symbols"
++grep -E -q " UND +sceUserServiceGetForegroundUser$" <<< "$symbols"
++grep -E -q " UND +sceSysmoduleLoadModule$" <<< "$symbols"
++
++# IME stays on-demand for the three editors.
+ grep -q 'NEEDED.*libSceImeDialog\.sprx' <<< "$needed"
+ for fn in Init GetStatus GetResult Term Abort; do
+     grep -E -q " UND +sceImeDialog${fn}$" <<< "$symbols"
+ done
+ grep -q 'requestTextDialog' <<< "$symbols"
+-# Verify only the three editor paths can reach the native adapter.
+ objdump -dC "$pie" | awk '
+     /^[[:xdigit:]]+ </ { caller = $0 }
+     /call.*<fallout::ps5::requestTextDialog\(/ {
+@@ -49,5 +62,27 @@ objdump -dC "$pie" | awk '
+     }
+     END { if (save != 1 || name != 1 || filename != 1 || unexpected) exit 1 }
+ '
++
++# The initializer must load both system modules by id and only then capture
++# the guarded import pointers, testing them before use.
++init=$(objdump -dC --disassemble='fallout::ps5::initializeExternalInput()' "$pie")
++grep -q 'mov    \$0x106,%edi' <<< "$init"
++grep -q 'mov    \$0xa9,%edi' <<< "$init"
++[[ $(grep -c 'call   \*%r14' <<< "$init") -ge 2 ]]
++grep -q 'test   %r' <<< "$init"
++grep -q 'call.*<sceSysmoduleLoadModule>' <<< "$init" || grep -q 'mov.*<sceSysmoduleLoadModule>' <<< "$init"
++
++# Presence checking must run before the IME module load inside the adapter.
++adapter=$(objdump -dC --disassemble='fallout::ps5::(anonymous namespace)::requestTextDialogImpl(char16_t const*, char*, unsigned long, bool)' "$pie" 2>/dev/null || true)
++[[ -n $adapter ]]
++grep -q 'externalKeyboardAttached' <<< "$adapter"
++awk '/externalKeyboardAttached/ { seen = NR } /sceSysmoduleLoadModule/ { if (!loaded) loaded = NR }
++     END { if (!seen || !loaded || seen > loaded) exit 1 }' <<< "$adapter"
++
++# The shared CE input seam pumps the keyboard, and inputInit starts the device.
++message=$(objdump -dC --disassemble='fallout::_GNW95_process_message()' "$pie")
++grep -q 'pumpExternalKeyboard' <<< "$message"
++grep -q 'initializeExternalInput' <<< "$(objdump -dC --disassemble='fallout::inputInit()' "$pie")"
++
+ (( failed == 0 ))
+-echo 'PS5 keyboard link regression passed (on-demand IME linked; physical/SDL keyboard absent; remote, pad, VideoOut and AudioOut retained)'
++echo 'PS5 keyboard/mouse link regression passed (guarded imports after module load; SDL keyboard backend absent; IME kept for the three editors)'
+diff --git a/ps5/test-text-dialog.sh b/ps5/test-text-dialog.sh
+index 8555929..7f2897f 100644
+--- a/ps5/test-text-dialog.sh
++++ b/ps5/test-text-dialog.sh
+@@ -6,5 +6,6 @@ trap 'rm -rf -- "$work"' EXIT
+ read -ra sdl_cflags <<< "${SDL2_CFLAGS:-$(pkg-config --cflags sdl2)}"
+ read -ra sdl_libs <<< "${SDL2_LIBS:-$(pkg-config --libs sdl2)}"
+ "${CXX:-c++}" -std=c++17 -Wall -Wextra -Werror -O2 -Isrc "${sdl_cflags[@]}" \
+-    ps5/tests/text_dialog_test.cc src/platform/ps5/text_dialog.cc "${sdl_libs[@]}" -o "$work/text-dialog"
++    ps5/tests/text_dialog_test.cc src/platform/ps5/text_dialog.cc src/platform/ps5/input_devices.cc \
++    "${sdl_libs[@]}" -o "$work/text-dialog"
+ SDL_VIDEODRIVER=dummy "$work/text-dialog"
+diff --git a/ps5/tests/controller_test.cc b/ps5/tests/controller_test.cc
+index 6e778f9..8dcb0f7 100644
+--- a/ps5/tests/controller_test.cc
++++ b/ps5/tests/controller_test.cc
+@@ -2,12 +2,14 @@
+ #include "game.h"
+ #include "kb.h"
+ #include "platform/ps5/controller.h"
++#include "platform/ps5/input_devices.h"
+ #include "platform/ps5/map_pan.h"
+ #include "platform/ps5/pad.h"
+ #include "settings.h"
+ 
+ #include <cassert>
+ #include <cstdio>
++#include <initializer_list>
+ #include <limits>
+ #include <utility>
+ #include <vector>
+@@ -71,6 +73,46 @@ extern "C" SDL_bool SDL_PS5JoystickConnected(SDL_Joystick* joystick)
+ static std::vector<int> keys;
+ static void emit(int key) { keys.push_back(key); }
+ 
++// Stand-in for the native mouse export. The portable tracker, the CE input
++// seam and the pad merge are the production code under test.
++class FakeMouse : public ps5::ExternalSource {
++public:
++    bool readKeyboard(ps5::KeyboardState&) override { return false; }
++
++    int readMouse(ps5::MouseRecord* records, int capacity) override
++    {
++        if (fail) return -1;
++        int written = 0;
++        while (count < queued && written < capacity) records[written++] = records_[count++];
++        if (count == queued) count = queued = 0;
++        return written;
++    }
++
++    void queue(std::initializer_list<ps5::MouseRecord> list)
++    {
++        assert(queued == 0 && count == 0);
++        for (auto record : list) records_[queued++] = record;
++    }
++
++    ps5::MouseRecord records_[16] {};
++    int queued = 0;
++    int count = 0;
++    bool fail = false;
++};
++
++static ps5::MouseRecord mouseRecord(bool connected, std::uint32_t buttons, int dx = 0, int dy = 0,
++    int wheel = 0, int tilt = 0)
++{
++    ps5::MouseRecord record {};
++    record.connected = connected ? 1 : 0;
++    record.buttons = buttons;
++    record.dx = dx;
++    record.dy = dy;
++    record.wheel = wheel;
++    record.tilt = tilt;
++    return record;
++}
++
+ static void testStick()
+ {
+     ps5::Pad pad(640, 480);
+@@ -324,11 +366,139 @@ static void testInputSeam()
+     SDL_Quit();
+ }
+ 
++static void testMouseMerge()
++{
++    assert(SDL_Init(SDL_INIT_VIDEO) == 0);
++    FakeMouse mouse;
++    ps5::setExternalSource(&mouse);
++    assert(directInputInit());
++    MouseData data {};
++    auto read = [&]() { assert(mouseDeviceGetData(&data)); };
++    read();
++    assert(data.x == 320 && data.y == 240 && !data.buttons[0] && !data.buttons[1]);
++
++    // Relative motion moves the same logical pointer without acceleration.
++    mouse.queue({ mouseRecord(true, 0, 10, -4) });
++    read();
++    assert(data.x == 330 && data.y == 236 && !data.buttons[0]);
++    mouse.queue({ mouseRecord(true, 0, -3, 2) });
++    read();
++    assert(data.x == 327 && data.y == 238);
++    // Motion is consumed once; a quiet frame must not move again.
++    read();
++    assert(data.x == 327 && data.y == 238);
++
++    // A programmatic warp is authoritative and later motion continues from it.
++    mouseDeviceSetLogicalPosition(100, 100);
++    read();
++    assert(data.x == 100 && data.y == 100);
++    mouse.queue({ mouseRecord(true, 0, 5, 6) });
++    read();
++    assert(data.x == 105 && data.y == 106);
++
++    // Left/right buttons are per source: releasing the mouse must not end a
++    // drag the pad started, and releasing the pad must not end a mouse drag.
++    const int index = SDL_JoystickAttachVirtual(SDL_JOYSTICK_TYPE_GAMECONTROLLER,
++        SDL_CONTROLLER_AXIS_MAX, SDL_CONTROLLER_BUTTON_MAX, 0);
++    assert(index >= 0 && SDL_IsGameController(index));
++    SDL_Joystick* device = SDL_JoystickOpen(index);
++    assert(device != nullptr);
++    SDL_PumpEvents();
++    mouse.queue({ mouseRecord(true, 0) });
++    read(); // consume the attach report, pad already initialized
++    assert(SDL_JoystickSetVirtualButton(device, SDL_CONTROLLER_BUTTON_A, true) == 0);
++    read();
++    assert(data.buttons[0]);
++    mouse.queue({ mouseRecord(true, 1) });
++    read();
++    assert(data.buttons[0]);
++    mouse.queue({ mouseRecord(true, 0) });
++    read();
++    assert(data.buttons[0] && "mouse release must not cancel a pad drag");
++    assert(SDL_JoystickSetVirtualButton(device, SDL_CONTROLLER_BUTTON_A, false) == 0);
++    read();
++    assert(!data.buttons[0]);
++
++    // Same in the other direction, with the right button.
++    mouse.queue({ mouseRecord(true, 2) });
++    read();
++    assert(data.buttons[1]);
++    assert(SDL_JoystickSetVirtualButton(device, SDL_CONTROLLER_BUTTON_B, true) == 0);
++    read();
++    assert(data.buttons[1]);
++    assert(SDL_JoystickSetVirtualButton(device, SDL_CONTROLLER_BUTTON_B, false) == 0);
++    read();
++    assert(data.buttons[1]);
++    mouse.queue({ mouseRecord(true, 0) });
++    read();
++    assert(!data.buttons[1]);
++
++    // Wheel deltas reach CE once.
++    mouse.queue({ mouseRecord(true, 0, 0, 0, 1, 2) });
++    read();
++    assert(data.wheelY == 1 && data.wheelX == 2);
++    read();
++    assert(data.wheelY == 0 && data.wheelX == 0);
++
++    // Mouse motion and the pad move the pointer in the same frame.
++    const int before = data.x;
++    assert(SDL_JoystickSetVirtualAxis(device, SDL_CONTROLLER_AXIS_LEFTX, 32767) == 0);
++    mouse.queue({ mouseRecord(true, 0, 7, 0) });
++    SDL_Delay(18);
++    read();
++    assert(data.x >= before + 7 && data.y == 106);
++    assert(SDL_JoystickSetVirtualAxis(device, SDL_CONTROLLER_AXIS_LEFTX, 0) == 0);
++
++    // Output/logical scaling keeps sub-pixel motion instead of rounding it away.
++    ps5::controllerSetPointerScale(0.5, 1.0);
++    mouseDeviceSetLogicalPosition(200, 200);
++    read();
++    int moved = 0;
++    for (int step = 0; step < 4; ++step) {
++        mouse.queue({ mouseRecord(true, 0, 1, 0) });
++        const int previous = data.x;
++        read();
++        moved += data.x - previous;
++    }
++    assert(moved == 2);
++    ps5::controllerSetPointerScale(1.0, 1.0);
++
++    // Unplugging the mouse releases its buttons but leaves the pad working.
++    assert(SDL_JoystickSetVirtualButton(device, SDL_CONTROLLER_BUTTON_A, true) == 0);
++    read();
++    assert(data.buttons[0]);
++    mouse.queue({ mouseRecord(false, 0) });
++    read();
++    assert(data.buttons[0]);
++    mouse.queue({ mouseRecord(false, 1) });
++    read();
++    assert(data.buttons[0]);
++
++    // A read failure fails closed for the mouse only.
++    assert(SDL_JoystickSetVirtualButton(device, SDL_CONTROLLER_BUTTON_A, false) == 0);
++    read();
++    mouse.queue({ mouseRecord(true, 0) });
++    read(); // reconnect baseline: a button held at plug-in is not a click
++    mouse.queue({ mouseRecord(true, 1) });
++    read();
++    assert(data.buttons[0]);
++    mouse.fail = true;
++    read();
++    assert(!data.buttons[0] && !data.buttons[1]);
++
++    assert(SDL_JoystickDetachVirtual(index) == 0);
++    SDL_JoystickClose(device);
++    ps5::setExternalSource(nullptr);
++    directInputFree();
++    SDL_Quit();
++}
++
+ int main()
+ {
+     testStick();
+     testResolutionAwareStickSpeed();
+     testMapPanDirectionsAndRearming();
+     testInputSeam();
++    testMouseMerge();
+     std::puts("Controller model and CE input seam passed");
+ }
+diff --git a/ps5/tests/input_devices_test.cc b/ps5/tests/input_devices_test.cc
+new file mode 100644
+index 0000000..3a9684c
+--- /dev/null
++++ b/ps5/tests/input_devices_test.cc
+@@ -0,0 +1,331 @@
++#include "platform/ps5/input_devices.h"
++
++#include <SDL.h>
++
++#include <cassert>
++#include <cstdio>
++#include <cstring>
++#include <initializer_list>
++#include <limits>
++
++using namespace fallout::ps5;
++
++// The production header repeats these; the test keeps its own copy so a
++// silent ABI edit cannot pass unnoticed.
++static_assert(offsetof(KeyboardState, timestamp) == 0 && offsetof(KeyboardState, intercepted) == 8
++    && offsetof(KeyboardState, connected) == 16 && offsetof(KeyboardState, length) == 20
++    && offsetof(KeyboardState, led) == 24 && offsetof(KeyboardState, modifiers) == 28
++    && offsetof(KeyboardState, codes) == 32, "keyboard state ABI");
++static_assert(sizeof(KeyboardState) == 96, "keyboard state ABI");
++static_assert(sizeof(MouseRecord) == 40 && offsetof(MouseRecord, buttons) == 12
++    && offsetof(MouseRecord, dx) == 16 && offsetof(MouseRecord, dy) == 20
++    && offsetof(MouseRecord, wheel) == 24 && offsetof(MouseRecord, tilt) == 28,
++    "mouse record ABI");
++
++namespace {
++
++KeyboardState keyboard(bool connected, bool intercepted, std::initializer_list<std::uint16_t> usages)
++{
++    KeyboardState state {};
++    state.connected = connected ? 1 : 0;
++    state.intercepted = intercepted ? 1 : 0;
++    state.length = static_cast<std::int32_t>(usages.size());
++    int index = 0;
++    for (auto usage : usages) {
++        assert(index < kKeyboardCodeCapacity);
++        state.codes[index++] = usage;
++    }
++    return state;
++}
++
++MouseRecord mouse(bool connected, std::uint32_t buttons, int dx = 0, int dy = 0, int wheel = 0, int tilt = 0)
++{
++    MouseRecord record {};
++    record.connected = connected ? 1 : 0;
++    record.buttons = buttons;
++    record.dx = dx;
++    record.dy = dy;
++    record.wheel = wheel;
++    record.tilt = tilt;
++    return record;
++}
++
++void testKeyMapping()
++{
++    assert(keyboardUsageToScancode(0x04) == SDL_SCANCODE_A);
++    assert(keyboardUsageToScancode(0x1d) == SDL_SCANCODE_Z);
++    assert(keyboardUsageToScancode(0x1e) == SDL_SCANCODE_1);
++    assert(keyboardUsageToScancode(0x27) == SDL_SCANCODE_0);
++    assert(keyboardUsageToScancode(0x28) == SDL_SCANCODE_RETURN);
++    assert(keyboardUsageToScancode(0x29) == SDL_SCANCODE_ESCAPE);
++    assert(keyboardUsageToScancode(0x2a) == SDL_SCANCODE_BACKSPACE);
++    assert(keyboardUsageToScancode(0x2b) == SDL_SCANCODE_TAB);
++    assert(keyboardUsageToScancode(0x2c) == SDL_SCANCODE_SPACE);
++    assert(keyboardUsageToScancode(0x33) == SDL_SCANCODE_SEMICOLON);
++    assert(keyboardUsageToScancode(0x38) == SDL_SCANCODE_SLASH);
++    assert(keyboardUsageToScancode(0x3a) == SDL_SCANCODE_F1);
++    assert(keyboardUsageToScancode(0x45) == SDL_SCANCODE_F12);
++    assert(keyboardUsageToScancode(0x4c) == SDL_SCANCODE_DELETE);
++    assert(keyboardUsageToScancode(0x4f) == SDL_SCANCODE_RIGHT);
++    assert(keyboardUsageToScancode(0x52) == SDL_SCANCODE_UP);
++    assert(keyboardUsageToScancode(0xe0) == SDL_SCANCODE_LCTRL);
++    assert(keyboardUsageToScancode(0xe1) == SDL_SCANCODE_LSHIFT);
++    assert(keyboardUsageToScancode(0xe3) == SDL_SCANCODE_LGUI);
++    assert(keyboardUsageToScancode(0xe4) == SDL_SCANCODE_RCTRL);
++    assert(keyboardUsageToScancode(0xe7) == SDL_SCANCODE_RGUI);
++    // Unmapped usages must not collapse onto a real key.
++    assert(keyboardUsageToScancode(0x00) == -1);
++    assert(keyboardUsageToScancode(0x02) == -1);
++    assert(keyboardUsageToScancode(0x65) == -1);
++    assert(keyboardUsageToScancode(0xffff) == -1);
++}
++
++void testKeyboardEdges()
++{
++    KeyboardTracker tracker;
++    KeyEdge edges[KeyboardTracker::kMaxEdges];
++
++    assert(!tracker.attached()); // presence unknown until a valid read says so
++
++    // First usable sample with a key already down must not type anything.
++    assert(tracker.update(keyboard(true, false, { 0x04 }), edges, KeyboardTracker::kMaxEdges) == 0);
++    assert(tracker.attached());
++
++    // Press and release Space, reported as a set.
++    int count = tracker.update(keyboard(true, false, { 0x04, 0x2c }), edges, KeyboardTracker::kMaxEdges);
++    assert(count == 1 && edges[0].scancode == SDL_SCANCODE_SPACE && edges[0].down);
++    count = tracker.update(keyboard(true, false, { 0x04 }), edges, KeyboardTracker::kMaxEdges);
++    assert(count == 1 && edges[0].scancode == SDL_SCANCODE_SPACE && !edges[0].down);
++
++    // Repeated identical samples must not repeat keys; CE generates repeats.
++    assert(tracker.update(keyboard(true, false, { 0x04 }), edges, KeyboardTracker::kMaxEdges) == 0);
++
++    // Two keys at once, duplicates folded, unmapped usages ignored.
++    count = tracker.update(keyboard(true, false, { 0x04, 0x05, 0x05, 0x02, 0x65 }), edges,
++        KeyboardTracker::kMaxEdges);
++    assert(count == 1 && edges[0].scancode == SDL_SCANCODE_B && edges[0].down);
++
++    // Invalid samples leave both the keys and the attached state alone.
++    KeyboardState invalid = keyboard(true, false, { 0x04 });
++    invalid.length = kKeyboardCodeCapacity + 1;
++    assert(tracker.update(invalid, edges, KeyboardTracker::kMaxEdges) == 0);
++    invalid = keyboard(true, false, { 0x04 });
++    invalid.connected = 2;
++    assert(tracker.update(invalid, edges, KeyboardTracker::kMaxEdges) == 0);
++    invalid = keyboard(true, false, { 0x04 });
++    invalid.intercepted = 2;
++    assert(tracker.update(invalid, edges, KeyboardTracker::kMaxEdges) == 0);
++    assert(tracker.attached());
++
++    // Interception releases what the game thinks is held and resynchronises
++    // before typing is allowed again.
++    count = tracker.update(keyboard(true, true, { 0x04, 0x05 }), edges, KeyboardTracker::kMaxEdges);
++    assert(count == 2);
++    assert(edges[0].scancode == SDL_SCANCODE_A && !edges[0].down);
++    assert(edges[1].scancode == SDL_SCANCODE_B && !edges[1].down);
++    assert(tracker.attached());
++    assert(tracker.update(keyboard(true, false, { 0x04 }), edges, KeyboardTracker::kMaxEdges) == 0);
++    count = tracker.update(keyboard(true, false, { 0x05 }), edges, KeyboardTracker::kMaxEdges);
++    assert(count == 2);
++    assert(edges[0].scancode == SDL_SCANCODE_A && !edges[0].down);
++    assert(edges[1].scancode == SDL_SCANCODE_B && edges[1].down);
++    // B was released while intercepted; reporting it must not press it again,
++    // but the press that followed is released normally.
++    count = tracker.update(keyboard(true, false, {}), edges, KeyboardTracker::kMaxEdges);
++    assert(count == 1 && edges[0].scancode == SDL_SCANCODE_B && !edges[0].down);
++
++    // Disconnect releases held keys and clears the positive presence result.
++    tracker.update(keyboard(true, false, { 0x04 }), edges, KeyboardTracker::kMaxEdges);
++    count = tracker.update(keyboard(false, false, {}), edges, KeyboardTracker::kMaxEdges);
++    assert(count == 1 && edges[0].scancode == SDL_SCANCODE_A && !edges[0].down);
++    assert(!tracker.attached());
++    // Reconnect with the key still down is treated as a fresh baseline.
++    assert(tracker.update(keyboard(true, false, { 0x04 }), edges, KeyboardTracker::kMaxEdges) == 0);
++
++    // Capacity is honoured.
++    count = tracker.update(keyboard(true, false, { 0x04, 0x05, 0x06 }), edges, 1);
++    assert(count == 1);
++}
++
++void testMouseTracking()
++{
++    MouseTracker tracker;
++    assert(!tracker.attached());
++
++    // Held buttons at plug-in are not clicks.
++    tracker.feed(mouse(true, 1));
++    auto sample = tracker.take();
++    assert(sample.connected && tracker.attached());
++    assert(!sample.left && !sample.right);
++    assert(sample.dx == 0 && sample.dy == 0);
++
++    // Release then press is a real click.
++    tracker.feed(mouse(true, 0));
++    assert(!tracker.take().left);
++    tracker.feed(mouse(true, 1));
++    assert(tracker.take().left);
++
++    // Buttons and motion persist independently; take drains motion only.
++    tracker.feed(mouse(true, 3, 4, -3, 1, 2));
++    tracker.feed(mouse(true, 3, -1, 0, 0, 0));
++    sample = tracker.take();
++    assert(sample.left && sample.right);
++    assert(sample.dx == 3 && sample.dy == -3 && sample.wheel == 1 && sample.tilt == 2);
++    sample = tracker.take();
++    assert(sample.dx == 0 && sample.dy == 0 && sample.wheel == 0 && sample.tilt == 0);
++    assert(sample.left && sample.right);
++
++    // Release of one button must not disturb the other.
++    tracker.feed(mouse(true, 2));
++    sample = tracker.take();
++    assert(!sample.left && sample.right);
++
++    // Disconnect clears buttons, presence and pending motion.
++    tracker.feed(mouse(true, 2, 5, 5));
++    sample = tracker.take();
++    assert(sample.dx == 5);
++    tracker.feed(mouse(false, 2, 9, 9));
++    sample = tracker.take();
++    assert(!sample.connected && !sample.left && !sample.right);
++    assert(sample.dx == 0 && sample.dy == 0);
++    assert(!tracker.attached());
++
++    // Reconnect, already-held left is blocked again.
++    tracker.feed(mouse(true, 1, 1, 0));
++    sample = tracker.take();
++    assert(sample.connected && !sample.left && sample.dx == 1);
++
++    // Saturating accumulation stays defined for absurd device input.
++    for (int i = 0; i < 4; ++i) tracker.feed(mouse(true, 0, 2000000000));
++    assert(tracker.take().dx == std::numeric_limits<int>::max());
++    tracker.reset();
++}
++
++class FakeSource : public ExternalSource {
++public:
++    bool readKeyboard(KeyboardState& state) override
++    {
++        if (!keyboardAvailable) return false;
++        state = nextKeyboard;
++        return true;
++    }
++
++    int readMouse(MouseRecord* records, int capacity) override
++    {
++        if (!mouseAvailable) return -1;
++        int written = 0;
++        while (offset < mouseCount && written < capacity) {
++            records[written++] = mouseRecords[offset++];
++        }
++        if (offset == mouseCount) offset = mouseCount = 0;
++        return written;
++    }
++
++    void queue(std::initializer_list<MouseRecord> records)
++    {
++        assert(mouseCount == 0 && offset == 0);
++        for (auto record : records) mouseRecords[mouseCount++] = record;
++    }
++
++    bool keyboardAvailable = true;
++    KeyboardState nextKeyboard {};
++    bool mouseAvailable = true;
++    MouseRecord mouseRecords[16] {};
++    int mouseCount = 0;
++    int offset = 0;
++};
++
++void drainKeys(int (*out)[2], int capacity)
++{
++    SDL_Event event;
++    int count = 0;
++    while (count < capacity && SDL_PollEvent(&event)) {
++        if (event.type == SDL_KEYDOWN || event.type == SDL_KEYUP) {
++            out[count][0] = event.key.keysym.scancode;
++            out[count][1] = event.type == SDL_KEYDOWN ? 1 : 0;
++            ++count;
++        }
++    }
++    assert(!SDL_HasEvents(SDL_KEYDOWN, SDL_KEYUP) || count == capacity);
++}
++
++void testSdlSeam()
++{
++    assert(SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS) == 0);
++    SDL_FlushEvents(SDL_KEYDOWN, SDL_KEYUP);
++
++    FakeSource source;
++    setExternalSource(&source);
++
++    // Unknown/unavailable: nothing is delivered and presence stays unknown.
++    source.keyboardAvailable = false;
++    assert(pumpExternalKeyboard(true) == 0);
++    assert(!externalKeyboardAttached());
++
++    // A usable sample attaches and emits no key.
++    source.keyboardAvailable = true;
++    source.nextKeyboard = keyboard(true, false, {});
++    assert(pumpExternalKeyboard(true) == 0);
++    assert(externalKeyboardAttached());
++
++    // Space is pressed and released: exactly one SDL event of each kind.
++    source.nextKeyboard = keyboard(true, false, { 0x2c });
++    assert(pumpExternalKeyboard(true) == 1);
++    int events[8][2] {};
++    drainKeys(events, 8);
++    assert(events[0][0] == SDL_SCANCODE_SPACE && events[0][1] == 1);
++
++    // A second pump with the same state must not inject again.
++    assert(pumpExternalKeyboard(true) == 0);
++    assert(!SDL_HasEvent(SDL_KEYDOWN));
++
++    source.nextKeyboard = keyboard(true, false, {});
++    assert(pumpExternalKeyboard(true) == 1);
++    drainKeys(events, 8);
++    assert(events[0][0] == SDL_SCANCODE_SPACE && events[0][1] == 0);
++
++    // Not delivering still tracks state, so refocus cannot replay the press.
++    source.nextKeyboard = keyboard(true, false, { 0x04 });
++    assert(pumpExternalKeyboard(false) == 0);
++    source.nextKeyboard = keyboard(true, false, { 0x04 });
++    assert(pumpExternalKeyboard(true) == 0);
++    assert(!SDL_HasEvent(SDL_KEYDOWN));
++
++    // Mouse records are drained through the same fake backend.
++    source.queue({ mouse(true, 0, 7, -2, 1, 0), mouse(true, 1, 1, 1, 0, 0) });
++    auto sample = pumpExternalMouse();
++    assert(sample.connected && sample.dx == 8 && sample.dy == -1 && sample.wheel == 1 && sample.left);
++    sample = pumpExternalMouse();
++    assert(sample.dx == 0 && sample.dy == 0 && sample.wheel == 0 && sample.left);
++
++    // An unavailable mouse fails closed.
++    source.mouseAvailable = false;
++    sample = pumpExternalMouse();
++    assert(!sample.connected && !sample.left && !sample.right);
++    source.mouseAvailable = true;
++
++    // Stale records queued while input was suspended are dropped.
++    source.queue({ mouse(true, 0, 11, 12), mouse(true, 0, 13, 14) });
++    resetExternalMouse();
++    sample = pumpExternalMouse();
++    assert(sample.dx == 0 && sample.dy == 0);
++
++    resetExternalInput();
++    assert(!externalKeyboardAttached());
++    setExternalSource(nullptr);
++    source.keyboardAvailable = false;
++    assert(pumpExternalKeyboard(true) == 0);
++    assert(pumpExternalMouse().dx == 0);
++    SDL_Quit();
++}
++
++} // namespace
++
++int main()
++{
++    testKeyMapping();
++    testKeyboardEdges();
++    testMouseTracking();
++    testSdlSeam();
++    std::puts("Exported keyboard/mouse model, gating and SDL seam passed");
++}
+diff --git a/ps5/tests/text_dialog_test.cc b/ps5/tests/text_dialog_test.cc
+index a79e411..d4cee02 100644
+--- a/ps5/tests/text_dialog_test.cc
++++ b/ps5/tests/text_dialog_test.cc
+@@ -2,6 +2,7 @@
+ #include "debug.h"
+ #include "platform/ps5/controller.h"
+ #include "platform/ps5/ime_dialog_abi.h"
++#include "platform/ps5/input_devices.h"
+ #include "svga.h"
+ 
+ #include <SDL.h>
+@@ -74,6 +75,21 @@ extern "C" int sceImeDialogGetResult(ime::Result* result)
+ extern "C" int sceImeDialogAbort() { calls += 'A'; return 0; }
+ extern "C" int sceImeDialogTerm() { calls += 'T'; return termRc; }
+ 
++namespace {
++class FakeKeyboard : public fallout::ps5::ExternalSource {
++public:
++    bool readKeyboard(fallout::ps5::KeyboardState& state) override
++    {
++        state = next;
++        return true;
++    }
++
++    int readMouse(fallout::ps5::MouseRecord*, int) override { return -1; }
++
++    fallout::ps5::KeyboardState next {};
++};
++}
++
+ void fallout::renderPresent() { ++frames; }
+ int fallout::debugPrint(const char*, ...) { return 0; }
+ void fallout::ps5::controllerSuspend() { calls += 'P'; }
+@@ -174,6 +190,30 @@ int main()
+     assert(requestSaveFileBasename(filename) == TextDialogResult::Accepted);
+     assert(calls == "UISRTP" && std::strcmp(filename, "Vault-13") == 0);
+ 
++    // With a positively detected external keyboard the native IME is skipped
++    // and the caller keeps its in-game editor. Unknown presence keeps the IME.
++    reset();
++    FakeKeyboard keyboard;
++    setExternalSource(&keyboard);
++    assert(!externalKeyboardAttached());
++    keyboard.next.connected = 1;
++    assert(pumpExternalKeyboard(false) == 0);
++    assert(externalKeyboardAttached());
++    char gated[30] = "Old save";
++    assert(requestTextDialog(saveTitle, gated, sizeof(gated)) == TextDialogResult::Unavailable);
++    assert(calls.empty() && std::strcmp(gated, "Old save") == 0);
++    assert(requestSaveFileBasename(filename) == TextDialogResult::Unavailable && calls.empty());
++
++    keyboard.next.connected = 0;
++    pumpExternalKeyboard(false);
++    assert(!externalKeyboardAttached());
++    reset();
++    output = u"New";
++    assert(requestTextDialog(saveTitle, gated, sizeof(gated)) == TextDialogResult::Accepted);
++    assert(calls == "UISRTP" && std::strcmp(gated, "New") == 0);
++    setExternalSource(nullptr);
++    resetExternalInput();
++
+     reset();
+     termRc = -1;
+     output = u"Wrong";
+diff --git a/src/dinput.cc b/src/dinput.cc
+index ac2c24f..aacc31f 100644
+--- a/src/dinput.cc
++++ b/src/dinput.cc
+@@ -198,6 +198,12 @@ void handleMouseEvent(SDL_Event* event)
+     }
+ }
+ 
++void mouseDeviceAddWheel(int x, int y)
++{
++    gMouseWheelDeltaX += x;
++    gMouseWheelDeltaY += y;
++}
++
+ #ifndef FALLOUT_PS5
+ static void mouseDeviceMapWindowToLogicalPosition(int* x, int* y)
+ {
+@@ -214,6 +220,20 @@ void mouseDeviceRefreshWindowMapping()
+ {
+ #ifdef FALLOUT_PS5
+     ps5::controllerResize(screenGetWidth(), screenGetHeight());
++    // Device pixels are 1080p-class; CE draws in logical pixels. Without this
++    // a full-screen mouse sweep would move the pointer several screens.
++    int windowWidth = 0;
++    int windowHeight = 0;
++    if (gSdlWindow != nullptr) {
++        SDL_GetWindowSize(gSdlWindow, &windowWidth, &windowHeight);
++    }
++    if (windowWidth > 0 && windowHeight > 0) {
++        ps5::controllerSetPointerScale(
++            static_cast<double>(screenGetWidth()) / windowWidth,
++            static_cast<double>(screenGetHeight()) / windowHeight);
++    } else {
++        ps5::controllerSetPointerScale(1.0, 1.0);
++    }
+ #else
+     // When mouse is in "absolute mode" and scaling is > 1, we need to transform screen coordinates to game coordinates.
+     // Cache the window sizes so we have them available in mouseDeviceMapWindowToLogicalPosition.
+diff --git a/src/dinput.h b/src/dinput.h
+index fda9848..89c9f9f 100644
+--- a/src/dinput.h
++++ b/src/dinput.h
+@@ -27,6 +27,8 @@ void mouseDeviceSetLogicalPosition(int x, int y);
+ bool mouseDeviceAcquire();
+ bool mouseDeviceUnacquire();
+ bool mouseDeviceGetData(MouseData* mouseData);
++// Adds one frame's wheel/tilt deltas from a non-SDL source.
++void mouseDeviceAddWheel(int x, int y);
+ bool keyboardDeviceAcquire();
+ bool keyboardDeviceUnacquire();
+ bool keyboardDeviceReset();
+diff --git a/src/input.cc b/src/input.cc
+index 8b63534..cdbcd83 100644
+--- a/src/input.cc
++++ b/src/input.cc
+@@ -24,6 +24,7 @@
+ 
+ #ifdef FALLOUT_PS5
+ #include "platform/ps5/controller.h"
++#include "platform/ps5/input_devices.h"
+ #endif
+ 
+ namespace fallout {
+@@ -149,6 +150,11 @@ int inputInit()
+         return -1;
+     }
+ 
++#ifdef FALLOUT_PS5
++    // Load the external keyboard/mouse modules before the first input pump.
++    ps5::initializeExternalInput();
++#endif
++
+     if (keyboardInit() == -1) {
+         return -1;
+     }
+@@ -183,6 +189,9 @@ void inputExit()
+     mouseFree();
+     keyboardFree();
+     directInputFree();
++#ifdef FALLOUT_PS5
++    ps5::shutdownExternalInput();
++#endif
+ 
+     TickerListNode* curr = gTickerListHead;
+     while (curr != nullptr) {
+@@ -1002,6 +1011,12 @@ void _GNW95_process_message()
+     // We need to process event loop even if program is not active or keyboard
+     // is disabled, because if we ignore it, we'll never be able to reactivate
+     // it again.
++#ifdef FALLOUT_PS5
++    // Poll the physical keyboard before draining SDL's queue so a press is
++    // handled in the same frame. SDL's own keyboard backend stays disabled;
++    // these are the only key events from the device.
++    ps5::pumpExternalKeyboard(gProgramIsActive && !keyboardIsDisabled());
++#endif
+ 
+     KeyboardData keyboardData;
+     SDL_Event e;
+diff --git a/src/platform/ps5/controller.cc b/src/platform/ps5/controller.cc
+index 59971a1..3d3e6ef 100644
+--- a/src/platform/ps5/controller.cc
++++ b/src/platform/ps5/controller.cc
+@@ -8,6 +8,7 @@
+ #include "map.h"
+ #include "platform/ps5/map_pan.h"
+ #include "platform/ps5/pad.h"
++#include "platform/ps5/input_devices.h"
+ #include "win32.h"
+ 
+ // Private extension of the pinned PS5 SDL driver: SDL's Attached flag
+@@ -22,6 +23,10 @@ Pad pad;
+ MapPan mapPan;
+ Uint32 lastTick;
+ std::uint32_t pendingPresses;
++double pointerScaleX = 1;
++double pointerScaleY = 1;
++double remainderX;
++double remainderY;
+ 
+ constexpr struct Binding {
+     SDL_GameControllerButton sdl;
+@@ -65,6 +70,21 @@ Frame poll()
+         }
+     }
+ 
++    // The external mouse shares the pad's logical pointer. Its motion is
++    // applied before the pad sample so both move the same cursor in one frame.
++    const MouseTracker::Sample external = pumpExternalMouse();
++    if (gProgramIsActive && external.connected) {
++        const double moveX = external.dx * pointerScaleX + remainderX;
++        const double moveY = external.dy * pointerScaleY + remainderY;
++        const int stepX = static_cast<int>(moveX);
++        const int stepY = static_cast<int>(moveY);
++        remainderX = moveX - stepX;
++        remainderY = moveY - stepY;
++        if (stepX != 0 || stepY != 0) {
++            pad.moveBy(stepX, stepY);
++        }
++    }
++
+     Sample sample;
+     if (gProgramIsActive && controller != nullptr
+         && SDL_PS5JoystickConnected(SDL_GameControllerGetJoystick(controller))) {
+@@ -83,7 +103,16 @@ Frame poll()
+         mapPan = {};
+     }
+ 
+-    const auto frame = pad.update(sample, elapsed);
++    auto frame = pad.update(sample, elapsed);
++    if (gProgramIsActive) {
++        // Held state is per source: OR keeps a drag alive while either the pad
++        // or the mouse still holds the button.
++        frame.left = frame.left || external.left;
++        frame.right = frame.right || external.right;
++        if (external.wheel != 0 || external.tilt != 0) {
++            mouseDeviceAddWheel(external.tilt, external.wheel);
++        }
++    }
+     pendingPresses |= frame.pressed;
+     return frame;
+ }
+@@ -117,8 +146,17 @@ void controllerResize(int width, int height)
+     pad.resize(width, height);
+ }
+ 
++void controllerSetPointerScale(double x, double y)
++{
++    if (!std::isfinite(x) || !std::isfinite(y) || x <= 0 || y <= 0) return;
++    pointerScaleX = std::min(x, 8.0);
++    pointerScaleY = std::min(y, 8.0);
++    remainderX = remainderY = 0;
++}
++
+ void controllerSetPosition(int x, int y)
+ {
++    remainderX = remainderY = 0;
+     pad.setPosition(x, y);
+ }
+ 
+@@ -152,6 +190,8 @@ void controllerSuspend()
+     pad.update({}, 0);
+     mapPan = {};
+     pendingPresses = 0;
++    remainderX = remainderY = 0;
++    resetExternalMouse();
+     lastTick = SDL_GetTicks();
+ }
+ 
+diff --git a/src/platform/ps5/controller.h b/src/platform/ps5/controller.h
+index a98ceee..8c39124 100644
+--- a/src/platform/ps5/controller.h
++++ b/src/platform/ps5/controller.h
+@@ -8,6 +8,9 @@ namespace ps5 {
+ void controllerInit(int width, int height);
+ void controllerFree();
+ void controllerResize(int width, int height);
++// Device pixels -> CE logical pixels. Non-finite or non-positive values keep
++// the current scale.
++void controllerSetPointerScale(double x, double y);
+ void controllerSetPosition(int x, int y);
+ void controllerReadPointer(MouseData& mouse);
+ void controllerDispatchHotkeys(bool enabled, void (*emit)(int));
+diff --git a/src/platform/ps5/input_devices.cc b/src/platform/ps5/input_devices.cc
+new file mode 100644
+index 0000000..5def7d2
+--- /dev/null
++++ b/src/platform/ps5/input_devices.cc
+@@ -0,0 +1,333 @@
++#include "platform/ps5/input_devices.h"
++
++#include <SDL.h>
++
++#include <algorithm>
++#include <iterator>
++#include <limits>
++
++namespace fallout::ps5 {
++namespace {
++
++ExternalSource* externalSource;
++KeyboardTracker keyboardTracker;
++MouseTracker mouseTracker;
++
++// A slow pump may straddle several device transitions; drain a few snapshots
++// per frame so a short tap is not lost. No blocking or sleeping here.
++constexpr int kKeyboardReadsPerPump = 4;
++constexpr int kMouseRecordsPerPump = 16;
++
++int saturatingAdd(int value, std::int32_t delta)
++{
++    const auto sum = static_cast<long long>(value) + delta;
++    return static_cast<int>(std::clamp<long long>(sum, std::numeric_limits<int>::min(),
++        std::numeric_limits<int>::max()));
++}
++
++void pushKey(int scancode, bool down)
++{
++    SDL_Event event {};
++    event.type = down ? SDL_KEYDOWN : SDL_KEYUP;
++    event.key.type = event.type;
++    event.key.state = down ? SDL_PRESSED : SDL_RELEASED;
++    event.key.repeat = 0;
++    // CE only reads the scancode; it derives characters from its own layout
++    // table, so no text is ever formatted or logged here.
++    event.key.keysym.scancode = static_cast<SDL_Scancode>(scancode);
++    event.key.keysym.sym = SDLK_UNKNOWN;
++    SDL_PushEvent(&event);
++}
++
++} // namespace
++
++int keyboardUsageToScancode(std::uint16_t usage)
++{
++    // USB HID keyboard usage page 0x07, the values sceKeyboardReadState
++    // reports in |codes|.
++    switch (usage) {
++    case 0x04: return SDL_SCANCODE_A;
++    case 0x05: return SDL_SCANCODE_B;
++    case 0x06: return SDL_SCANCODE_C;
++    case 0x07: return SDL_SCANCODE_D;
++    case 0x08: return SDL_SCANCODE_E;
++    case 0x09: return SDL_SCANCODE_F;
++    case 0x0a: return SDL_SCANCODE_G;
++    case 0x0b: return SDL_SCANCODE_H;
++    case 0x0c: return SDL_SCANCODE_I;
++    case 0x0d: return SDL_SCANCODE_J;
++    case 0x0e: return SDL_SCANCODE_K;
++    case 0x0f: return SDL_SCANCODE_L;
++    case 0x10: return SDL_SCANCODE_M;
++    case 0x11: return SDL_SCANCODE_N;
++    case 0x12: return SDL_SCANCODE_O;
++    case 0x13: return SDL_SCANCODE_P;
++    case 0x14: return SDL_SCANCODE_Q;
++    case 0x15: return SDL_SCANCODE_R;
++    case 0x16: return SDL_SCANCODE_S;
++    case 0x17: return SDL_SCANCODE_T;
++    case 0x18: return SDL_SCANCODE_U;
++    case 0x19: return SDL_SCANCODE_V;
++    case 0x1a: return SDL_SCANCODE_W;
++    case 0x1b: return SDL_SCANCODE_X;
++    case 0x1c: return SDL_SCANCODE_Y;
++    case 0x1d: return SDL_SCANCODE_Z;
++    case 0x1e: return SDL_SCANCODE_1;
++    case 0x1f: return SDL_SCANCODE_2;
++    case 0x20: return SDL_SCANCODE_3;
++    case 0x21: return SDL_SCANCODE_4;
++    case 0x22: return SDL_SCANCODE_5;
++    case 0x23: return SDL_SCANCODE_6;
++    case 0x24: return SDL_SCANCODE_7;
++    case 0x25: return SDL_SCANCODE_8;
++    case 0x26: return SDL_SCANCODE_9;
++    case 0x27: return SDL_SCANCODE_0;
++    case 0x28: return SDL_SCANCODE_RETURN;
++    case 0x29: return SDL_SCANCODE_ESCAPE;
++    case 0x2a: return SDL_SCANCODE_BACKSPACE;
++    case 0x2b: return SDL_SCANCODE_TAB;
++    case 0x2c: return SDL_SCANCODE_SPACE;
++    case 0x2d: return SDL_SCANCODE_MINUS;
++    case 0x2e: return SDL_SCANCODE_EQUALS;
++    case 0x2f: return SDL_SCANCODE_LEFTBRACKET;
++    case 0x30: return SDL_SCANCODE_RIGHTBRACKET;
++    case 0x31: return SDL_SCANCODE_BACKSLASH;
++    case 0x33: return SDL_SCANCODE_SEMICOLON;
++    case 0x34: return SDL_SCANCODE_APOSTROPHE;
++    case 0x35: return SDL_SCANCODE_GRAVE;
++    case 0x36: return SDL_SCANCODE_COMMA;
++    case 0x37: return SDL_SCANCODE_PERIOD;
++    case 0x38: return SDL_SCANCODE_SLASH;
++    case 0x39: return SDL_SCANCODE_CAPSLOCK;
++    case 0x3a: return SDL_SCANCODE_F1;
++    case 0x3b: return SDL_SCANCODE_F2;
++    case 0x3c: return SDL_SCANCODE_F3;
++    case 0x3d: return SDL_SCANCODE_F4;
++    case 0x3e: return SDL_SCANCODE_F5;
++    case 0x3f: return SDL_SCANCODE_F6;
++    case 0x40: return SDL_SCANCODE_F7;
++    case 0x41: return SDL_SCANCODE_F8;
++    case 0x42: return SDL_SCANCODE_F9;
++    case 0x43: return SDL_SCANCODE_F10;
++    case 0x44: return SDL_SCANCODE_F11;
++    case 0x45: return SDL_SCANCODE_F12;
++    case 0x46: return SDL_SCANCODE_PRINTSCREEN;
++    case 0x47: return SDL_SCANCODE_SCROLLLOCK;
++    case 0x48: return SDL_SCANCODE_PAUSE;
++    case 0x49: return SDL_SCANCODE_INSERT;
++    case 0x4a: return SDL_SCANCODE_HOME;
++    case 0x4b: return SDL_SCANCODE_PAGEUP;
++    case 0x4c: return SDL_SCANCODE_DELETE;
++    case 0x4d: return SDL_SCANCODE_END;
++    case 0x4e: return SDL_SCANCODE_PAGEDOWN;
++    case 0x4f: return SDL_SCANCODE_RIGHT;
++    case 0x50: return SDL_SCANCODE_LEFT;
++    case 0x51: return SDL_SCANCODE_DOWN;
++    case 0x52: return SDL_SCANCODE_UP;
++    case 0x53: return SDL_SCANCODE_NUMLOCKCLEAR;
++    case 0x54: return SDL_SCANCODE_KP_DIVIDE;
++    case 0x55: return SDL_SCANCODE_KP_MULTIPLY;
++    case 0x56: return SDL_SCANCODE_KP_MINUS;
++    case 0x57: return SDL_SCANCODE_KP_PLUS;
++    case 0x58: return SDL_SCANCODE_KP_ENTER;
++    case 0x59: return SDL_SCANCODE_KP_1;
++    case 0x5a: return SDL_SCANCODE_KP_2;
++    case 0x5b: return SDL_SCANCODE_KP_3;
++    case 0x5c: return SDL_SCANCODE_KP_4;
++    case 0x5d: return SDL_SCANCODE_KP_5;
++    case 0x5e: return SDL_SCANCODE_KP_6;
++    case 0x5f: return SDL_SCANCODE_KP_7;
++    case 0x60: return SDL_SCANCODE_KP_8;
++    case 0x61: return SDL_SCANCODE_KP_9;
++    case 0x62: return SDL_SCANCODE_KP_0;
++    case 0x63: return SDL_SCANCODE_KP_PERIOD;
++    case 0xe0: return SDL_SCANCODE_LCTRL;
++    case 0xe1: return SDL_SCANCODE_LSHIFT;
++    case 0xe2: return SDL_SCANCODE_LALT;
++    case 0xe3: return SDL_SCANCODE_LGUI;
++    case 0xe4: return SDL_SCANCODE_RCTRL;
++    case 0xe5: return SDL_SCANCODE_RSHIFT;
++    case 0xe6: return SDL_SCANCODE_RALT;
++    case 0xe7: return SDL_SCANCODE_RGUI;
++    default: return -1;
++    }
++}
++
++void KeyboardTracker::releaseAll(KeyEdge* edges, int capacity, int& count)
++{
++    for (int scancode = 0; scancode < 512; ++scancode) {
++        if (!held_[scancode]) continue;
++        held_[scancode] = false;
++        if (count < capacity) {
++            edges[count++] = { scancode, false };
++        }
++    }
++}
++
++int KeyboardTracker::update(const KeyboardState& state, KeyEdge* edges, int capacity)
++{
++    if (edges == nullptr || capacity <= 0) return 0;
++
++    const bool valid = state.connected <= 1 && state.intercepted <= 1
++        && (!(state.connected == 1) || (state.length >= 0 && state.length <= kKeyboardCodeCapacity));
++    if (!valid) return 0;
++
++    attached_ = state.connected == 1;
++    int count = 0;
++
++    const bool usable = state.connected == 1 && state.intercepted == 0;
++    if (!usable) {
++        // Disconnected or the system has taken the keyboard: never leave a key
++        // pressed in CE. Drop the baseline so held keys are not replayed when
++        // input returns.
++        releaseAll(edges, capacity, count);
++        sampled_ = false;
++        return count;
++    }
++
++    bool next[512] {};
++    for (std::int32_t index = 0; index < state.length; ++index) {
++        const int scancode = keyboardUsageToScancode(state.codes[index]);
++        if (scancode >= 0 && scancode < 512) next[scancode] = true;
++    }
++
++    if (!sampled_) {
++        // First usable sample: keys already down are a baseline, not input.
++        std::copy(std::begin(next), std::end(next), std::begin(held_));
++        sampled_ = true;
++        return 0;
++    }
++
++    for (int scancode = 0; scancode < 512; ++scancode) {
++        if (!next[scancode] && held_[scancode] && count < capacity) {
++            edges[count++] = { scancode, false };
++        }
++    }
++    for (int scancode = 0; scancode < 512; ++scancode) {
++        if (next[scancode] && !held_[scancode] && count < capacity) {
++            edges[count++] = { scancode, true };
++        }
++    }
++    std::copy(std::begin(next), std::end(next), std::begin(held_));
++    return count;
++}
++
++void KeyboardTracker::reset()
++{
++    std::fill(std::begin(held_), std::end(held_), false);
++    sampled_ = false;
++    attached_ = false;
++}
++
++void MouseTracker::feed(const MouseRecord& record)
++{
++    if ((record.connected & 1) == 0) {
++        reset();
++        return;
++    }
++
++    connected_ = true;
++    attached_ = true;
++    if (!sampled_) {
++        // A button held while plugging in must not become a click; mirror the
++        // pad's connect-time block.
++        blocked_ = record.buttons;
++        sampled_ = true;
++    } else {
++        blocked_ &= record.buttons;
++    }
++    left_ = (record.buttons & 1u) != 0 && (blocked_ & 1u) == 0;
++    right_ = (record.buttons & 2u) != 0 && (blocked_ & 2u) == 0;
++
++    accumulated_.dx = saturatingAdd(accumulated_.dx, record.dx);
++    accumulated_.dy = saturatingAdd(accumulated_.dy, record.dy);
++    accumulated_.wheel = saturatingAdd(accumulated_.wheel, record.wheel);
++    accumulated_.tilt = saturatingAdd(accumulated_.tilt, record.tilt);
++}
++
++MouseTracker::Sample MouseTracker::take()
++{
++    Sample sample = accumulated_;
++    sample.connected = connected_;
++    sample.left = left_;
++    sample.right = right_;
++    accumulated_.dx = accumulated_.dy = accumulated_.wheel = accumulated_.tilt = 0;
++    return sample;
++}
++
++void MouseTracker::reset()
++{
++    accumulated_ = {};
++    left_ = right_ = false;
++    blocked_ = 0;
++    connected_ = false;
++    attached_ = false;
++    sampled_ = false;
++}
++
++void setExternalSource(ExternalSource* source)
++{
++    externalSource = source;
++}
++
++int pumpExternalKeyboard(bool deliver)
++{
++    if (externalSource == nullptr) return 0;
++
++    int delivered = 0;
++    for (int attempt = 0; attempt < kKeyboardReadsPerPump; ++attempt) {
++        KeyboardState state {};
++        if (!externalSource->readKeyboard(state)) break;
++        KeyEdge edges[KeyboardTracker::kMaxEdges];
++        const int count = keyboardTracker.update(state, edges, KeyboardTracker::kMaxEdges);
++        for (int index = 0; index < count; ++index) {
++            if (deliver) {
++                pushKey(edges[index].scancode, edges[index].down);
++                ++delivered;
++            }
++        }
++    }
++    return delivered;
++}
++
++bool externalKeyboardAttached()
++{
++    return keyboardTracker.attached();
++}
++
++MouseTracker::Sample pumpExternalMouse()
++{
++    if (externalSource == nullptr) return {};
++
++    MouseRecord records[kMouseRecordsPerPump];
++    const int count = externalSource->readMouse(records, kMouseRecordsPerPump);
++    if (count < 0) {
++        // Fail closed: an unusable device must not keep a drag alive.
++        mouseTracker.reset();
++        return {};
++    }
++    for (int index = 0; index < count; ++index) {
++        mouseTracker.feed(records[index]);
++    }
++    return mouseTracker.take();
++}
++
++void resetExternalInput()
++{
++    keyboardTracker.reset();
++    mouseTracker.reset();
++}
++
++void resetExternalMouse()
++{
++    mouseTracker.reset();
++    if (externalSource == nullptr) return;
++    // Drop records that arrived while input was suspended so closing a modal
++    // cannot teleport the pointer.
++    MouseRecord records[kMouseRecordsPerPump];
++    for (int batch = 0; batch < 4; ++batch) {
++        if (externalSource->readMouse(records, kMouseRecordsPerPump) <= 0) break;
++    }
++}
++
++} // namespace fallout::ps5
+diff --git a/src/platform/ps5/input_devices.h b/src/platform/ps5/input_devices.h
+new file mode 100644
+index 0000000..ea54b72
+--- /dev/null
++++ b/src/platform/ps5/input_devices.h
+@@ -0,0 +1,173 @@
++#ifndef FALLOUT_PS5_INPUT_DEVICES_H
++#define FALLOUT_PS5_INPUT_DEVICES_H
++
++// External USB/Bluetooth keyboard and mouse support for the PS5 title.
++//
++// The on-console ABI and behaviour were verified by standalone probes:
++//   - keyboard: load system module 0x0106, sceKeyboardInit/Open/ReadState,
++//     one physical Space press/release observed;
++//   - mouse: load system module 0x00a9, sceMouseInit/Open/Read (40-byte
++//     relative records), connected report, movement and left click observed.
++// Every import is resolved after the module load and checked before use.
++//
++// This header only holds the portable model and the seam the engine calls.
++// Nothing here logs key text, raw device state, user ids or addresses.
++
++#include <cstddef>
++#include <cstdint>
++
++namespace fallout::ps5 {
++
++// sceKeyboardReadState output, 96 bytes, verified against the pinned
++// reference on hardware.
++struct KeyboardState {
++    std::uint64_t timestamp;
++    std::uint8_t intercepted;
++    std::uint8_t reserved1[7];
++    std::uint8_t connected;
++    std::uint8_t padding[3];
++    std::int32_t length;
++    std::uint32_t led;
++    std::uint32_t modifiers;
++    std::uint16_t codes[16];
++    std::uint8_t reserved2[32];
++};
++static_assert(sizeof(KeyboardState) == 96 && alignof(KeyboardState) == 8, "keyboard state ABI");
++static_assert(offsetof(KeyboardState, intercepted) == 8, "keyboard state ABI");
++static_assert(offsetof(KeyboardState, connected) == 16, "keyboard state ABI");
++static_assert(offsetof(KeyboardState, length) == 20, "keyboard state ABI");
++static_assert(offsetof(KeyboardState, codes) == 32, "keyboard state ABI");
++
++inline constexpr int kKeyboardCodeCapacity = 16;
++
++// One sceMouseRead record, 40 bytes, verified on hardware.
++struct MouseRecord {
++    std::uint64_t timestamp;
++    std::uint8_t connected;
++    std::uint8_t pad[3];
++    std::uint32_t buttons;
++    std::int32_t dx;
++    std::int32_t dy;
++    std::int32_t wheel;
++    std::int32_t tilt;
++    std::uint8_t reserved[8];
++};
++static_assert(sizeof(MouseRecord) == 40 && alignof(MouseRecord) == 8, "mouse record ABI");
++static_assert(offsetof(MouseRecord, connected) == 8, "mouse record ABI");
++static_assert(offsetof(MouseRecord, buttons) == 12, "mouse record ABI");
++static_assert(offsetof(MouseRecord, dx) == 16 && offsetof(MouseRecord, dy) == 20, "mouse record ABI");
++static_assert(offsetof(MouseRecord, wheel) == 24 && offsetof(MouseRecord, tilt) == 28, "mouse record ABI");
++static_assert(offsetof(MouseRecord, reserved) == 32, "mouse record ABI");
++
++struct MouseOpenParam {
++    std::uint8_t mode;
++    std::uint8_t reserved[7];
++};
++static_assert(sizeof(MouseOpenParam) == 8, "mouse open parameter ABI");
++
++// USB HID keyboard usage (page 0x07) to SDL scancode; -1 when unmapped.
++int keyboardUsageToScancode(std::uint16_t usage);
++
++struct KeyEdge {
++    int scancode;
++    bool down;
++};
++
++// Differences the device's pressed-usage set against the previous sample.
++// This is the only place key presses are created, so a key cannot be injected
++// twice and a disconnect cannot leave a key stuck in CE's state.
++class KeyboardTracker {
++public:
++    static constexpr int kMaxEdges = 24;
++
++    // Returns the number of edges written. Invalid or error samples produce
++    // none and leave the attached state unchanged.
++    int update(const KeyboardState& state, KeyEdge* edges, int capacity);
++
++    // True only after a valid read reported a connected keyboard, and cleared
++    // by a valid disconnected read. Unknown (false) initially, which keeps the
++    // system IME in use until presence is positively established.
++    bool attached() const { return attached_; }
++
++    void reset();
++
++private:
++    void releaseAll(KeyEdge* edges, int capacity, int& count);
++
++    bool held_[512] {};
++    bool sampled_ = false;
++    bool attached_ = false;
++};
++
++// Relative pointer records merged into one sample per engine frame.
++class MouseTracker {
++public:
++    struct Sample {
++        bool connected = false;
++        bool left = false;
++        bool right = false;
++        int dx = 0;
++        int dy = 0;
++        int wheel = 0;
++        int tilt = 0;
++    };
++
++    void feed(const MouseRecord& record);
++
++    // Motion and wheel since the previous call; button and connection state
++    // as of the latest record. Motion accumulates in integers, so slow motion
++    // is not lost between frames.
++    Sample take();
++
++    bool attached() const { return attached_; }
++
++    void reset();
++
++private:
++    Sample accumulated_;
++    bool left_ = false;
++    bool right_ = false;
++    std::uint32_t blocked_ = 0;
++    bool connected_ = false;
++    bool attached_ = false;
++    bool sampled_ = false;
++};
++
++// Implemented by the PS5 backend (input_devices_ps5.cc). Other builds and
++// host tests install a fake.
++class ExternalSource {
++public:
++    virtual ~ExternalSource() = default;
++    // False when the device is unavailable; the tracker is then left untouched.
++    virtual bool readKeyboard(KeyboardState& state) = 0;
++    // Number of records written, or -1 when the device is unavailable.
++    virtual int readMouse(MouseRecord* records, int capacity) = 0;
++};
++
++// Does not take ownership. Passing nullptr removes the source.
++void setExternalSource(ExternalSource* source);
++
++// PS5 backend lifecycle, called once from inputInit/inputExit. It loads the
++// keyboard (0x0106) and mouse (0x00a9) system modules, resolves the guarded
++// imports and opens both devices. Failure leaves the source uninstalled.
++void initializeExternalInput();
++void shutdownExternalInput();
++
++// Samples the keyboard and pushes SDL key events for new edges. Events are
++// dropped while |deliver| is false, but state is still tracked so a reconnect
++// cannot replay stale presses.
++int pumpExternalKeyboard(bool deliver);
++
++bool externalKeyboardAttached();
++
++// Drains pending mouse records and returns the merged frame.
++MouseTracker::Sample pumpExternalMouse();
++
++void resetExternalInput();
++// Releases the external mouse buttons and drops pending motion without
++// touching keyboard presence.
++void resetExternalMouse();
++
++} // namespace fallout::ps5
++
++#endif
+diff --git a/src/platform/ps5/input_devices_ps5.cc b/src/platform/ps5/input_devices_ps5.cc
+new file mode 100644
+index 0000000..ac069a6
+--- /dev/null
++++ b/src/platform/ps5/input_devices_ps5.cc
+@@ -0,0 +1,181 @@
++#include "platform/ps5/input_devices.h"
++
++#include <cstdint>
++
++#include "debug.h"
++
++// PS5 system exports used by this translation unit. They are linked through
++// the system module stubs and are null until the matching module is loaded;
++// every one is checked after the load before use.
++extern "C" {
++int sceSysmoduleLoadModule(std::uint16_t id);
++int sceUserServiceInitialize(const void* params);
++int sceUserServiceGetForegroundUser(int* userId);
++int sceKeyboardInit(void);
++int sceKeyboardOpen(int userId, int type, int index, const void* param);
++int sceKeyboardReadState(int handle, fallout::ps5::KeyboardState* state);
++int sceKeyboardClose(int handle);
++int sceMouseInit(void);
++int sceMouseOpen(int userId, int type, int index, const fallout::ps5::MouseOpenParam* param);
++int sceMouseRead(int handle, fallout::ps5::MouseRecord* records, int count);
++int sceMouseClose(int handle);
++}
++
++namespace fallout::ps5 {
++namespace {
++
++constexpr std::uint16_t kKeyboardModule = 0x0106;
++constexpr std::uint16_t kMouseModule = 0x00a9;
++constexpr int kUserServiceAlreadyInitialized = static_cast<int>(0x80960003u);
++
++struct Imports {
++    decltype(&sceUserServiceInitialize) userInit;
++    decltype(&sceUserServiceGetForegroundUser) user;
++    decltype(&sceKeyboardInit) keyboardInit;
++    decltype(&sceKeyboardOpen) keyboardOpen;
++    decltype(&sceKeyboardReadState) keyboardRead;
++    decltype(&sceKeyboardClose) keyboardClose;
++    decltype(&sceMouseInit) mouseInit;
++    decltype(&sceMouseOpen) mouseOpen;
++    decltype(&sceMouseRead) mouseRead;
++    decltype(&sceMouseClose) mouseClose;
++};
++
++class Ps5Source final : public ExternalSource {
++public:
++    bool readKeyboard(KeyboardState& state) override
++    {
++        if (imports.keyboardRead == nullptr || keyboardHandle <= 0) return false;
++        return imports.keyboardRead(keyboardHandle, &state) == 0;
++    }
++
++    int readMouse(MouseRecord* records, int capacity) override
++    {
++        if (imports.mouseRead == nullptr || mouseHandle < 0) return -1;
++        const int count = imports.mouseRead(mouseHandle, records, capacity);
++        return count >= 0 && count <= capacity ? count : -1;
++    }
++
++    void close()
++    {
++        if (imports.keyboardClose != nullptr && keyboardHandle > 0) {
++            imports.keyboardClose(keyboardHandle);
++        }
++        if (imports.mouseClose != nullptr && mouseHandle >= 0) {
++            imports.mouseClose(mouseHandle);
++        }
++        keyboardHandle = -1;
++        mouseHandle = -1;
++    }
++
++    Imports imports {};
++    int keyboardHandle = -1;
++    int mouseHandle = -1;
++};
++
++Ps5Source source;
++
++const char* initDevices()
++{
++    const int keyboardModuleRc = sceSysmoduleLoadModule(kKeyboardModule);
++    const int mouseModuleRc = sceSysmoduleLoadModule(kMouseModule);
++    debugPrint("PS5 external input: modules keyboard=0x%08x mouse=0x%08x\n",
++        static_cast<unsigned>(keyboardModuleRc), static_cast<unsigned>(mouseModuleRc));
++
++    // The imports only become usable after the module load. Volatile keeps the
++    // compiler from folding these reads into earlier (null) values, matching
++    // the verified standalone probes.
++    volatile Imports imports {};
++    imports.userInit = sceUserServiceInitialize;
++    imports.user = sceUserServiceGetForegroundUser;
++    imports.keyboardInit = sceKeyboardInit;
++    imports.keyboardOpen = sceKeyboardOpen;
++    imports.keyboardRead = sceKeyboardReadState;
++    imports.keyboardClose = sceKeyboardClose;
++    imports.mouseInit = sceMouseInit;
++    imports.mouseOpen = sceMouseOpen;
++    imports.mouseRead = sceMouseRead;
++    imports.mouseClose = sceMouseClose;
++
++    // Keep the game's own pointers so a partially available pair can still
++    // expose the working device.
++    source.imports.userInit = imports.userInit;
++    source.imports.user = imports.user;
++    source.imports.keyboardInit = imports.keyboardInit;
++    source.imports.keyboardOpen = imports.keyboardOpen;
++    source.imports.keyboardRead = imports.keyboardRead;
++    source.imports.keyboardClose = imports.keyboardClose;
++    source.imports.mouseInit = imports.mouseInit;
++    source.imports.mouseOpen = imports.mouseOpen;
++    source.imports.mouseRead = imports.mouseRead;
++    source.imports.mouseClose = imports.mouseClose;
++
++    const bool keyboardExports = source.imports.keyboardInit && source.imports.keyboardOpen
++        && source.imports.keyboardRead && source.imports.keyboardClose;
++    const bool mouseExports = source.imports.mouseInit && source.imports.mouseOpen
++        && source.imports.mouseRead && source.imports.mouseClose;
++    if (!keyboardExports && !mouseExports) return "exports-missing";
++
++    int userId = -1;
++    if (source.imports.userInit != nullptr) {
++        const int rc = source.imports.userInit(nullptr);
++        if (rc != 0 && rc != kUserServiceAlreadyInitialized) {
++            debugPrint("PS5 external input: user init rc=0x%08x\n", static_cast<unsigned>(rc));
++        }
++    }
++    if (source.imports.user == nullptr || source.imports.user(&userId) != 0 || userId <= 0) {
++        return "no-foreground-user";
++    }
++
++    // The two devices are independent: a keyboard that fails to open must not
++    // remove mouse support, and vice versa.
++    if (keyboardExports) {
++        if (source.imports.keyboardInit() != 0) {
++            debugPrint("PS5 external input: keyboard init failed\n");
++        } else {
++            source.keyboardHandle = source.imports.keyboardOpen(userId, 0, 0, nullptr);
++            if (source.keyboardHandle <= 0) {
++                debugPrint("PS5 external input: keyboard open failed\n");
++            }
++        }
++    }
++
++    if (mouseExports) {
++        if (source.imports.mouseInit() != 0) {
++            debugPrint("PS5 external input: mouse init failed\n");
++        } else {
++            const MouseOpenParam param {};
++            source.mouseHandle = source.imports.mouseOpen(userId, 0, 0, &param);
++            if (source.mouseHandle < 0) {
++                debugPrint("PS5 external input: mouse open failed\n");
++            }
++        }
++    }
++
++    if (source.keyboardHandle <= 0 && source.mouseHandle < 0) return "open-failed";
++    return nullptr;
++}
++
++} // namespace
++
++void initializeExternalInput()
++{
++    if (source.imports.keyboardRead != nullptr || source.imports.mouseRead != nullptr) return;
++    const char* failure = initDevices();
++    if (failure != nullptr) {
++        // Fail closed: the in-game editor and the pad keep working.
++        debugPrint("PS5 external input: unavailable (%s)\n", failure);
++        source.close();
++        setExternalSource(nullptr);
++        return;
++    }
++    setExternalSource(&source);
++}
++
++void shutdownExternalInput()
++{
++    setExternalSource(nullptr);
++    source.close();
++}
++
++} // namespace fallout::ps5
+diff --git a/src/platform/ps5/pad.h b/src/platform/ps5/pad.h
+index 67d02f6..68343a4 100644
+--- a/src/platform/ps5/pad.h
++++ b/src/platform/ps5/pad.h
+@@ -33,7 +33,6 @@ struct Frame {
+ class Pad {
+ public:
+     Pad(int width = 1, int height = 1) { resize(width, height); }
+-
+     void resize(int width, int height)
+     {
+         width = std::max(1, width);
+@@ -54,6 +53,13 @@ public:
+         move(0, 0);
+     }
+ 
++    // Relative motion from an external mouse, clamped to the same logical
++    // bounds as the stick.
++    void moveBy(int dx, int dy) { move(dx, dy); }
++
++    int x() const { return static_cast<int>(x_); }
++    int y() const { return static_cast<int>(y_); }
++
+     Frame update(Sample sample, double seconds)
+     {
+         const auto before = buttons_;
+diff --git a/src/platform/ps5/text_dialog.cc b/src/platform/ps5/text_dialog.cc
+index 7262c78..d4d7c40 100644
+--- a/src/platform/ps5/text_dialog.cc
++++ b/src/platform/ps5/text_dialog.cc
+@@ -7,6 +7,7 @@
+ #include "debug.h"
+ #include "platform/ps5/controller.h"
+ #include "platform/ps5/ime_dialog_abi.h"
++#include "platform/ps5/input_devices.h"
+ #include "svga.h"
+ 
+ namespace fallout::ps5 {
+@@ -50,6 +51,14 @@ TextDialogResult requestTextDialogImpl(const char16_t* title, char* text, std::s
+         return TextDialogResult::Unavailable;
+     }
+ 
++    // A positively detected external keyboard means the player can type in the
++    // game's own editor, which preserves each editor's length limit, cancel
++    // and validation rules. Unknown presence keeps the system keyboard.
++    if (externalKeyboardAttached()) {
++        debugPrint("PS5 text dialog: physical keyboard attached; using in-game editor\n");
++        return TextDialogResult::Unavailable;
++    }
++
+     decltype(&sceSysmoduleLoadModule) volatile loadModule = sceSysmoduleLoadModule;
+     if (!moduleLoaded) {
+         const int rc = loadModule ? loadModule(kImeDialogModule) : -1;
