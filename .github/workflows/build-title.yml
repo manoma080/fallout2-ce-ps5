@@ -194,7 +194,16 @@ jobs:
           zip="$RUNNER_TEMP/dist/PPSA99742.zip"
           test -s "$zip"
           (cd "$RUNNER_TEMP/dist" && sha256sum -c PPSA99742.zip.sha256)
-          python3 tools/make-icon.py --check ps5/sce_sys/icon0.png
+          python3 - <<'PY'
+          import hashlib, struct
+
+          data = open("ps5/sce_sys/icon0.png", "rb").read()
+          assert data[:16] == b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"
+          assert struct.unpack_from(">II", data, 16) == (512, 512)
+          assert data[24:26] == b"\x08\x02", "expected 8-bit RGB"
+          digest = hashlib.sha256(data).hexdigest()
+          assert digest == "6a5a5e1ac888a48832051b3158795c1f590bd5be3bc8a8d13c9c541e4b2c27e0", digest
+          PY
           python3 - <<'PY'
           import json, zipfile
           z = zipfile.ZipFile(__import__("os").environ["RUNNER_TEMP"] + "/dist/PPSA99742.zip")
@@ -203,6 +212,10 @@ jobs:
           assert "PPSA99742/sce_sys/param.json" in names
           assert "PPSA99742/sce_sys/icon0.png" in names
           assert not any(n.lower().endswith((".dat", ".cfg", ".exe", ".dll")) for n in names), names
+          import hashlib
+          icon = z.read("PPSA99742/sce_sys/icon0.png")
+          assert hashlib.sha256(icon).hexdigest() == \
+              "6a5a5e1ac888a48832051b3158795c1f590bd5be3bc8a8d13c9c541e4b2c27e0"
           param = json.loads(z.read("PPSA99742/sce_sys/param.json"))
           assert param["localizedParameters"]["en-US"]["titleName"] == "Fallout 2 CE (PS5)"
           PY
