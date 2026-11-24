@@ -1,0 +1,116 @@
+diff --git a/ps5/control-override.cfg b/ps5/control-override.cfg
+index 2bffdc0..25cce7b 100644
+--- a/ps5/control-override.cfg
++++ b/ps5/control-override.cfg
+@@ -17,9 +17,10 @@
+ # down     = arrow_down
+ # left     = arrow_left
+ # right    = arrow_right
+-# touch    = space           ; one button, both halves alike
++# touch    = map             ; one button, both halves alike
+ # l2       = map
+ # r2       = skilldex
++# l3       = space           ; end turn in combat
+ #
+ # Others: none, right_click, back, swap_hands, combat, rest, item_action.
+ # Example -- Back on L2, map on Circle:
+diff --git a/ps5/tests/controller_test.cc b/ps5/tests/controller_test.cc
+index 3ed72e4..6f308f4 100644
+--- a/ps5/tests/controller_test.cc
++++ b/ps5/tests/controller_test.cc
+@@ -610,7 +610,9 @@ static void testCircleBack()
+     expectBack(GameMode::kHelp | GameMode::kPipboy);
+ 
+     // Cursor-driven windows keep the right button so it can cycle the cursor.
+-    expectRightButton(GameMode::kInventory);
++    // Inventory closes with Circle on this layout; the loot window still needs
++    // the right button for "examine", so its bit wins when both are set.
++    expectBack(GameMode::kInventory);
+     expectRightButton(GameMode::kLoot);
+     expectRightButton(GameMode::kBarter);
+     expectRightButton(GameMode::kDialog | GameMode::kBarter);
+@@ -900,9 +902,10 @@ static void testControlMap()
+     assert(actionOf(defaults, ps5::Down) == ps5::Action::ArrowDown);
+     assert(actionOf(defaults, ps5::Left) == ps5::Action::ArrowLeft);
+     assert(actionOf(defaults, ps5::Right) == ps5::Action::ArrowRight);
+-    assert(actionOf(defaults, ps5::Touch) == ps5::Action::Space);
++    assert(actionOf(defaults, ps5::Touch) == ps5::Action::Map);
+     assert(actionOf(defaults, ps5::L2) == ps5::Action::Map);
+     assert(actionOf(defaults, ps5::R2) == ps5::Action::Skilldex);
++    assert(actionOf(defaults, ps5::L3) == ps5::Action::Space);
+ 
+     const auto masks = ps5::controlMasks(defaults);
+     assert(masks.leftClick == ps5::Cross);
+diff --git a/src/platform/ps5/control_map.cc b/src/platform/ps5/control_map.cc
+index d411414..ba5e0f1 100644
+--- a/src/platform/ps5/control_map.cc
++++ b/src/platform/ps5/control_map.cc
+@@ -62,6 +62,7 @@ constexpr ButtonName buttonNames[] = {
+     { "touch", Touch },
+     { "l2", L2 },
+     { "r2", R2 },
++    { "l3", L3 },
+ };
+ 
+ std::string_view trim(std::string_view text)
+@@ -136,10 +137,12 @@ ControlMap controlMapDefaults()
+     map.actions[buttonIndex(Left)] = Action::ArrowLeft;
+     map.actions[buttonIndex(Right)] = Action::ArrowRight;
+     // The touchpad is one SDL button, so its left and right halves cannot be
+-    // told apart here; Space (end turn) stays on the whole surface.
+-    map.actions[buttonIndex(Touch)] = Action::Space;
++    // told apart here; the whole surface opens the map. End turn (Space) moves
++    // to L3 so the default layout loses no function.
++    map.actions[buttonIndex(Touch)] = Action::Map;
+     map.actions[buttonIndex(L2)] = Action::Map;
+     map.actions[buttonIndex(R2)] = Action::Skilldex;
++    map.actions[buttonIndex(L3)] = Action::Space;
+     return map;
+ }
+ 
+diff --git a/src/platform/ps5/controller.cc b/src/platform/ps5/controller.cc
+index a77f5da..7cc899d 100644
+--- a/src/platform/ps5/controller.cc
++++ b/src/platform/ps5/controller.cc
+@@ -53,6 +53,7 @@ constexpr struct Binding {
+     { SDL_CONTROLLER_BUTTON_DPAD_LEFT, Left },
+     { SDL_CONTROLLER_BUTTON_DPAD_RIGHT, Right },
+     { SDL_CONTROLLER_BUTTON_TOUCHPAD, Touch },
++    { SDL_CONTROLLER_BUTTON_LEFTSTICK, L3 },
+ };
+ 
+ // The analog triggers are read from axes, not buttons, so they carry their own
+@@ -94,7 +95,10 @@ bool circleIsBack()
+     }
+ 
+     // Barter is a sub-screen of dialog, so its bit has to win over kDialog.
+-    const auto cursorModes = GameMode::kInventory | GameMode::kBarter | GameMode::kLoot;
++    // Inventory is not cursor-driven for this layout: the pad opens it with
++    // Triangle and the player expects Circle to close it, so only barter and
++    // loot keep the right button for cycling to "examine".
++    const auto cursorModes = GameMode::kBarter | GameMode::kLoot;
+     return (modal & cursorModes) == GameMode::kNone;
+ }
+ 
+diff --git a/src/platform/ps5/pad.h b/src/platform/ps5/pad.h
+index 09548da..93bd42c 100644
+--- a/src/platform/ps5/pad.h
++++ b/src/platform/ps5/pad.h
+@@ -11,7 +11,7 @@ enum Button : std::uint32_t {
+     Cross = 1u << 0, Circle = 1u << 1, Square = 1u << 2, Triangle = 1u << 3,
+     L1 = 1u << 4, R1 = 1u << 5, Options = 1u << 6, R3 = 1u << 7,
+     Up = 1u << 8, Down = 1u << 9, Left = 1u << 10, Right = 1u << 11,
+-    Touch = 1u << 12, L2 = 1u << 13, R2 = 1u << 14,
++    Touch = 1u << 12, L2 = 1u << 13, R2 = 1u << 14, L3 = 1u << 15,
+ };
+ 
+ // The DualSense analog triggers are used as buttons. SDL reports each trigger
+@@ -27,7 +27,7 @@ inline std::uint32_t triggerButton(int axis, Button button)
+ 
+ // One logical slot per physical control, in enum order. The action map
+ // (`control_map.h`) is indexed by these.
+-constexpr int kButtonCount = 15;
++constexpr int kButtonCount = 16;
+ 
+ constexpr int buttonIndex(std::uint32_t button)
+ {
