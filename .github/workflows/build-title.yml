@@ -202,7 +202,7 @@ jobs:
           assert struct.unpack_from(">II", data, 16) == (512, 512)
           assert data[24:26] == b"\x08\x02", "expected 8-bit RGB"
           digest = hashlib.sha256(data).hexdigest()
-          assert digest == "6a5a5e1ac888a48832051b3158795c1f590bd5be3bc8a8d13c9c541e4b2c27e0", digest
+          assert digest == "7a6720c5ad6f08a641b9fd996682e438d59b15d73e8e0b7e9a8b9b262956edf4", digest
           PY
           python3 - <<'PY'
           import json, zipfile
@@ -215,7 +215,7 @@ jobs:
           import hashlib
           icon = z.read("PPSA99742/sce_sys/icon0.png")
           assert hashlib.sha256(icon).hexdigest() == \
-              "6a5a5e1ac888a48832051b3158795c1f590bd5be3bc8a8d13c9c541e4b2c27e0"
+              "7a6720c5ad6f08a641b9fd996682e438d59b15d73e8e0b7e9a8b9b262956edf4"
           param = json.loads(z.read("PPSA99742/sce_sys/param.json"))
           assert param["localizedParameters"]["en-US"]["titleName"] == "Fallout 2 CE (PS5)"
           PY

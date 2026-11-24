@@ -1,0 +1,975 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 96a9143..724b5a7 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -474,6 +474,7 @@ if(PS5)
+     target_compile_definitions(${EXECUTABLE_NAME} PRIVATE FALLOUT_PS5 SDL_MAIN_HANDLED)
+     target_sources(${EXECUTABLE_NAME} PRIVATE "src/platform/ps5/startup.cc")
+     target_sources(${EXECUTABLE_NAME} PRIVATE "src/platform/ps5/controller.cc")
++    target_sources(${EXECUTABLE_NAME} PRIVATE "src/platform/ps5/control_map.cc")
+     target_sources(${EXECUTABLE_NAME} PRIVATE "src/platform/ps5/input_devices.cc")
+     target_sources(${EXECUTABLE_NAME} PRIVATE "src/platform/ps5/input_devices_ps5.cc")
+     target_sources(${EXECUTABLE_NAME} PRIVATE "src/platform/ps5/text_dialog.cc")
+diff --git a/ps5/README.md b/ps5/README.md
+index 3a44024..6fecbef 100644
+--- a/ps5/README.md
++++ b/ps5/README.md
+@@ -43,6 +43,7 @@ Image ID `sha256:6b8bf9d8a282e58200cf80d0e8474ddfb4debf38204054b9c9de57c63315f37
+ - Right stick pans the local isometric map in eight directions during exploration and the player's combat turn, without moving the pointer. Holding it requests one step per eligible gameplay update; the engine's shared 33 ms scroll cooldown and normal map bounds still apply. Edge scrolling takes priority. Menus, dialogue, world map and automap do not use this control. Let the stick return to center to rearm it after focus loss or pad disconnect.
+ - One press per hold: Square = Enter, Triangle = inventory, L1 = character, R1 = Pip-Boy, Options = Escape, D-pad = arrow keys, touchpad click = Space, L2 = Tab (map), R2 = S (Skilldex). Shortcuts have the same meaning as their keys in the current CE screen. No touch-surface gestures or multiplayer pad routing.
+ - L2 and R2 are the analog triggers used as buttons: SDL reports each trigger on an axis that rests at the low end, and the pad treats it as pressed once it passes a quarter-travel threshold (`ps5::TriggerThreshold` in `src/platform/ps5/pad.h`). They enter the same edge/dispatch path as the face buttons, so a held trigger opens the automap or the Skilldex once and a release-then-press opens it again. They are ignored wherever the other shortcuts are ignored (shortcut pump off, pad suspended, pad not physically connected) and cannot interfere with Circle-as-Back: in a modal, Circle still sends exactly one Escape. `ps5/test-controller.sh` covers the threshold, one emission per press, no repeat while held, release-then-press re-emission, the disabled path, reconnect baseline and the Circle interaction.
++- Bindings are data, not code: `control-override.cfg` beside the game data (`/app0/fallout2/control-override.cfg`, optional, 1 KiB) remaps any button without a rebuild. Same shape as the display override - comments, one `[controls]` section, `button = action` - but tolerant by design: an unknown button or action name is logged and skipped, only a malformed file (no section, a line that is not `button = action`, a second section, oversized, unreadable) is ignored whole. Actions: `left_click`, `right_click`, `back_or_right`, `back`, `enter`, `escape`, `inventory`, `character`, `pipboy`, `map`, `skilldex`, `swap_hands`, `combat`, `rest`, `item_action`, `precision`, `space`, `arrow_up/down/left/right`, `none`. Buttons: `cross`, `circle`, `square`, `triangle`, `l1`, `r1`, `l2`, `r2`, `options`, `r3`, `up`, `down`, `left`, `right`, `touch`. The Back/right rule travels with the remap: whichever button carries `back_or_right` is the right click in the world and Back in modals. The touchpad is a single SDL button - its left and right halves are not distinguishable, so `touch` applies to the whole surface. `ps5/test-controller.sh` covers the parser table (defaults, valid override, unknown action, malformed file, size limit, comments, the shipped file) and remaps through the production seam.
+ - `bash ps5/test-controller.sh` runs the portable model and CE input seam on Linux with SDL2 development headers and a host C++17 compiler. It uses a virtual SDL game controller, a stand-in for the native physical-connection flag, and test doubles for gameplay state and the map scroll destination. `ps5/build.sh` applies the controller SDL patch automatically if a previously prepared SDL source cache still has only the base patches.
+ - On hardware, check main-menu clicks, an inventory drag, held right click, shortcuts in game and menus, all four screen edges, and unplug/reconnect while holding a click or shortcut. Release and press again after reconnect; the held input should not reactivate by itself. Square can test skipping movies.
+ 
+diff --git a/ps5/control-override.cfg b/ps5/control-override.cfg
+new file mode 100644
+index 0000000..2bffdc0
+--- /dev/null
++++ b/ps5/control-override.cfg
+@@ -0,0 +1,27 @@
++# Fallout 2 CE (PS5) control override: read at startup from
++# /app0/fallout2/control-override.cfg, never written back. Uncomment a line to
++# remap it; unmentioned buttons keep their shipped action. Unknown
++# buttons/actions are logged and skipped; a malformed file is ignored whole.
++# One [controls] section, then "button = action". 1 KiB maximum.
++[controls]
++#
++# cross    = left_click
++# circle   = back_or_right   ; right click in the world, Back in modals
++# square   = enter
++# triangle = inventory
++# l1       = character
++# r1       = pipboy
++# options  = escape
++# r3       = precision       ; hold for a slow pointer
++# up       = arrow_up
++# down     = arrow_down
++# left     = arrow_left
++# right    = arrow_right
++# touch    = space           ; one button, both halves alike
++# l2       = map
++# r2       = skilldex
++#
++# Others: none, right_click, back, swap_hands, combat, rest, item_action.
++# Example -- Back on L2, map on Circle:
++# l2 = back_or_right
++# circle = map
+diff --git a/ps5/stage.sh b/ps5/stage.sh
+index 3a5c67e..57248df 100644
+--- a/ps5/stage.sh
++++ b/ps5/stage.sh
+@@ -11,7 +11,7 @@ param="$ps5/sce_sys/param.json"
+ icon="$ps5/sce_sys/icon0.png"
+ # The launcher artwork is user-supplied generated art, pinned by SHA-256 so a
+ # staged title can be proven to carry exactly that file.
+-icon_sha256=6a5a5e1ac888a48832051b3158795c1f590bd5be3bc8a8d13c9c541e4b2c27e0
++icon_sha256=7a6720c5ad6f08a641b9fd996682e438d59b15d73e8e0b7e9a8b9b262956edf4
+ python3 - "$icon" "$icon_sha256" <<'PY'
+ from pathlib import Path
+ import hashlib
+@@ -61,6 +61,8 @@ cp "$native/runtime/libc.prx" "$stage/sce_module/"
+ cp "$param" "$stage/sce_sys/"
+ # Default display policy: 960x540 logical upscaled 2x on the fixed 1080p panel.
+ cp "$ps5/display-override.cfg" "$stage/fallout2/"
++# Commented default bindings; the port works without it.
++cp "$ps5/control-override.cfg" "$stage/fallout2/"
+ cp "$icon" "$stage/sce_sys/"
+ # The staged title must carry the pinned artwork byte-for-byte.
+ [[ $(sha256sum "$stage/sce_sys/icon0.png" | cut -d' ' -f1) == "$icon_sha256" ]] \
+@@ -80,7 +82,7 @@ root, title = pathlib.Path(sys.argv[1]), sys.argv[2]
+ # Explicit allowlist: no game data, user cfg, saves or build tree. The one
+ # shipped cfg is the display override that sits beside the user's game data.
+ paths = ['eboot.bin', 'sce_module/libc.prx', 'sce_sys/param.json', 'sce_sys/icon0.png',
+-    'fallout2/display-override.cfg']
++    'fallout2/display-override.cfg', 'fallout2/control-override.cfg']
+ paths += ['licenses/' + name for name in (
+     'Fallout2-CE.txt', 'OpenRCT2-PS5.txt', 'PS5_Vulkan.txt', 'SDL2.txt',
+     'zlib.txt', 'fpattern.txt', 'lodepng.txt', 'stb_vorbis.txt', 'NOTICES.md')]
+diff --git a/ps5/test-controller.sh b/ps5/test-controller.sh
+index 3b275a2..1ff215a 100644
+--- a/ps5/test-controller.sh
++++ b/ps5/test-controller.sh
+@@ -11,6 +11,7 @@ read -ra sdl_cflags <<< "${SDL2_CFLAGS:-$(pkg-config --cflags sdl2)}"
+ read -ra sdl_libs <<< "${SDL2_LIBS:-$(pkg-config --libs sdl2)}"
+ "$cxx" -std=c++17 -O2 -DFALLOUT_PS5 -ffunction-sections -fdata-sections \
+     -Isrc "${sdl_cflags[@]}" ps5/tests/controller_test.cc src/dinput.cc src/platform/ps5/controller.cc \
++    src/platform/ps5/control_map.cc \
+     src/platform/ps5/input_devices.cc \
+     -Wl,--gc-sections,--wrap=SDL_GetTicks "${sdl_libs[@]}" -o "$work/controller_test"
+ SDL_VIDEODRIVER=dummy "$work/controller_test"
+diff --git a/ps5/tests/controller_test.cc b/ps5/tests/controller_test.cc
+index 4f66a30..3ed72e4 100644
+--- a/ps5/tests/controller_test.cc
++++ b/ps5/tests/controller_test.cc
+@@ -1,6 +1,7 @@
+ #include "dinput.h"
+ #include "game.h"
+ #include "kb.h"
++#include "platform/ps5/control_map.h"
+ #include "platform/ps5/controller.h"
+ #include "platform/ps5/input_devices.h"
+ #include "platform/ps5/map_pan.h"
+@@ -9,8 +10,12 @@
+ 
+ #include <cassert>
+ #include <cstdio>
++#include <cstdlib>
++#include <cstring>
+ #include <initializer_list>
+ #include <limits>
++#include <string>
++#include <unistd.h>
+ #include <utility>
+ #include <vector>
+ 
+@@ -37,6 +42,10 @@ namespace fallout {
+ Settings settings{};
+ SDL_Window* gSdlWindow = nullptr;
+ bool gProgramIsActive = true;
++// The controller reads `control-override.cfg` from the asset root; the host
++// test points that at a temporary directory.
++static std::string testAssetRoot;
++const std::string& ps5AssetRoot() { return testAssetRoot; }
+ int screenGetWidth() { return 640; }
+ int screenGetHeight() { return 480; }
+ bool screenIsExclusiveFullscreen() { return false; }
+@@ -830,15 +839,276 @@ static void testTriggerShortcuts()
+     SDL_Quit();
+ }
+ 
++static std::string tempConfigPath()
++{
++    const char* dir = std::getenv("TMPDIR");
++    std::string pattern = std::string(dir != nullptr && *dir != '\0' ? dir : "/tmp") + "/ps5-control-XXXXXX";
++    std::vector<char> buffer(pattern.begin(), pattern.end());
++    buffer.push_back('\0');
++    const int fd = mkstemp(buffer.data());
++    assert(fd >= 0);
++    close(fd);
++    return buffer.data();
++}
++
++static std::string writeConfig(const char* contents, std::size_t size)
++{
++    const std::string path = tempConfigPath();
++    FILE* file = fopen(path.c_str(), "wb");
++    assert(file != nullptr);
++    assert(fwrite(contents, 1, size, file) == size);
++    fclose(file);
++    return path;
++}
++
++// A directory holding a real `control-override.cfg`, which is what the
++// controller reads from the asset root.
++static std::string writeConfigDir(const char* contents, std::size_t size)
++{
++    const char* dir = std::getenv("TMPDIR");
++    std::string pattern = std::string(dir != nullptr && *dir != '\0' ? dir : "/tmp") + "/ps5-root-XXXXXX";
++    std::vector<char> buffer(pattern.begin(), pattern.end());
++    buffer.push_back('\0');
++    assert(mkdtemp(buffer.data()) != nullptr);
++    const std::string root = buffer.data();
++    const std::string path = root + "/control-override.cfg";
++    FILE* file = fopen(path.c_str(), "wb");
++    assert(file != nullptr);
++    assert(fwrite(contents, 1, size, file) == size);
++    fclose(file);
++    return root;
++}
++
++static ps5::Action actionOf(const ps5::ControlMap& map, ps5::Button button)
++{
++    return map.actions[ps5::buttonIndex(button)];
++}
++
++static void testControlMap()
++{
++    // Shipped defaults reproduce the pre-override bindings and add L2/R2.
++    const auto defaults = ps5::controlMapDefaults();
++    assert(actionOf(defaults, ps5::Cross) == ps5::Action::LeftClick);
++    assert(actionOf(defaults, ps5::Circle) == ps5::Action::BackOrRight);
++    assert(actionOf(defaults, ps5::Square) == ps5::Action::Enter);
++    assert(actionOf(defaults, ps5::Triangle) == ps5::Action::Inventory);
++    assert(actionOf(defaults, ps5::L1) == ps5::Action::Character);
++    assert(actionOf(defaults, ps5::R1) == ps5::Action::Pipboy);
++    assert(actionOf(defaults, ps5::Options) == ps5::Action::Escape);
++    assert(actionOf(defaults, ps5::R3) == ps5::Action::Precision);
++    assert(actionOf(defaults, ps5::Up) == ps5::Action::ArrowUp);
++    assert(actionOf(defaults, ps5::Down) == ps5::Action::ArrowDown);
++    assert(actionOf(defaults, ps5::Left) == ps5::Action::ArrowLeft);
++    assert(actionOf(defaults, ps5::Right) == ps5::Action::ArrowRight);
++    assert(actionOf(defaults, ps5::Touch) == ps5::Action::Space);
++    assert(actionOf(defaults, ps5::L2) == ps5::Action::Map);
++    assert(actionOf(defaults, ps5::R2) == ps5::Action::Skilldex);
++
++    const auto masks = ps5::controlMasks(defaults);
++    assert(masks.leftClick == ps5::Cross);
++    assert(masks.rightClick == ps5::Circle && masks.backOrRight == ps5::Circle);
++    assert(masks.precision == ps5::R3);
++
++    assert(ps5::controlActionKey(ps5::Action::Map) == KEY_TAB);
++    assert(ps5::controlActionKey(ps5::Action::Skilldex) == KEY_LOWERCASE_S);
++    assert(ps5::controlActionKey(ps5::Action::Enter) == KEY_RETURN);
++    assert(ps5::controlActionKey(ps5::Action::ArrowRight) == KEY_ARROW_RIGHT);
++    assert(ps5::controlActionKey(ps5::Action::LeftClick) == -1);
++    assert(ps5::controlActionKey(ps5::Action::BackOrRight) == -1);
++    assert(ps5::controlActionKey(ps5::Action::Precision) == -1);
++
++    // The shipped default file must parse cleanly and change nothing.
++    {
++        auto shipped = defaults;
++        assert(ps5::controlMapLoad("ps5/control-override.cfg", shipped) == ps5::ControlLoad::Applied);
++        for (int index = 0; index < ps5::kButtonCount; ++index) {
++            assert(shipped.actions[index] == defaults.actions[index]);
++        }
++    }
++
++    // No file at all: silence and keep the map as it was.
++    ps5::ControlMap map = defaults;
++    assert(ps5::controlMapLoad("/nonexistent/control-override.cfg", map) == ps5::ControlLoad::Missing);
++    assert(actionOf(map, ps5::Cross) == ps5::Action::LeftClick);
++
++    // A valid partial file: comments, CRLF, padding and trailing comments are
++    // all accepted; keys it does not mention keep their previous action.
++    {
++        const char* text = "; my bindings\r\n# another comment\r\n  [controls]  \r\n\r\n"
++                           "cross = map\r\nr2=skilldex ; trailing comment\r\nl1 = back_or_right\r\n";
++        const auto path = writeConfig(text, std::strlen(text));
++        auto over = defaults;
++        assert(ps5::controlMapLoad(path.c_str(), over) == ps5::ControlLoad::Applied);
++        assert(actionOf(over, ps5::Cross) == ps5::Action::Map);
++        assert(actionOf(over, ps5::R2) == ps5::Action::Skilldex);
++        assert(actionOf(over, ps5::L1) == ps5::Action::BackOrRight);
++        assert(actionOf(over, ps5::Square) == ps5::Action::Enter);
++        assert(actionOf(over, ps5::Circle) == ps5::Action::BackOrRight);
++        unlink(path.c_str());
++    }
++
++    // One typo must not drop the whole file: unknown actions and button names
++    // are logged and skipped, the rest still applies.
++    {
++        const char* text = "[controls]\ncross = teleport\nbogus = map\ncircle = inventory\n";
++        const auto path = writeConfig(text, std::strlen(text));
++        auto over = defaults;
++        assert(ps5::controlMapLoad(path.c_str(), over) == ps5::ControlLoad::Applied);
++        assert(actionOf(over, ps5::Cross) == ps5::Action::LeftClick);
++        assert(actionOf(over, ps5::Circle) == ps5::Action::Inventory);
++        unlink(path.c_str());
++    }
++
++    // Malformed files are rejected whole and leave the map untouched.
++    auto expectInvalid = [](const char* text) {
++        const auto path = writeConfig(text, std::strlen(text));
++        auto rejected = ps5::controlMapDefaults();
++        rejected.actions[ps5::buttonIndex(ps5::L2)] = ps5::Action::Rest; // sentinel
++        assert(ps5::controlMapLoad(path.c_str(), rejected) == ps5::ControlLoad::Invalid);
++        assert(actionOf(rejected, ps5::L2) == ps5::Action::Rest);
++        assert(actionOf(rejected, ps5::Cross) == ps5::Action::LeftClick);
++        unlink(path.c_str());
++    };
++    expectInvalid("cross = map\n");                          // no section header
++    expectInvalid("[display]\ncross = map\n");               // wrong section
++    expectInvalid("[controls]\ncross map\n");                // no '='
++    expectInvalid("[controls]\n[controls]\ncross = map\n");  // section twice
++    expectInvalid("[controls]\ncross =\n");                  // empty action
++    expectInvalid("");
++
++    // The 1 KiB limit is enforced, not silently truncated.
++    {
++        std::string big = "[controls]\n";
++        while (big.size() <= 1100) big += "; padding padding padding padding padding\n";
++        const auto path = writeConfig(big.data(), big.size());
++        auto rejected = defaults;
++        assert(ps5::controlMapLoad(path.c_str(), rejected) == ps5::ControlLoad::Invalid);
++        assert(actionOf(rejected, ps5::Cross) == ps5::Action::LeftClick);
++        unlink(path.c_str());
++    }
++}
++
++static void testRemapSeam()
++{
++    // A remap must reach the production seam: same virtual controller, same
++    // poll/dispatch path, different actions.
++    const char* text = "[controls]\n"
++                       "circle = right_click\n"
++                       "l1 = back_or_right\n"
++                       "triangle = map\n"
++                       "r1 = enter\n"
++                       "l2 = skilldex\n";
++    const std::string root = writeConfigDir(text, std::strlen(text));
++    testAssetRoot = root;
++
++    assert(SDL_Init(SDL_INIT_VIDEO) == 0);
++    assert(directInputInit()); // loads control-override.cfg from the asset root
++
++    const int index = SDL_JoystickAttachVirtual(SDL_JOYSTICK_TYPE_GAMECONTROLLER,
++        SDL_CONTROLLER_AXIS_MAX, SDL_CONTROLLER_BUTTON_MAX, 0);
++    assert(index >= 0 && SDL_IsGameController(index));
++    SDL_Joystick* device = SDL_JoystickOpen(index);
++    assert(device != nullptr);
++
++    keys.clear();
++    MouseData mouse {};
++    auto read = [&]() { assert(mouseDeviceGetData(&mouse)); };
++    auto dispatch = []() {
++        SDL_PumpEvents();
++        ps5::controllerDispatchHotkeys(true, emit);
++    };
++    auto button = [&](SDL_GameControllerButton id, bool down) {
++        assert(SDL_JoystickSetVirtualButton(device, id, down) == 0);
++        SDL_PumpEvents();
++    };
++    auto trigger = [&](SDL_GameControllerAxis id, bool down) {
++        assert(SDL_JoystickSetVirtualAxis(device, id, down ? 32767 : -32768) == 0);
++        SDL_PumpEvents();
++    };
++
++    read(); // attach baseline
++    gGameLoaded = true;
++
++    // Circle is a plain right click now: no Back, no Escape in the world.
++    GameMode::enterGameMode(GameMode::kNone);
++    button(SDL_CONTROLLER_BUTTON_B, true);
++    read();
++    assert(mouse.buttons[1] && "circle = right_click must right-click in the world");
++    dispatch();
++    assert(keys.empty());
++    button(SDL_CONTROLLER_BUTTON_B, false);
++    read();
++    assert(!mouse.buttons[1]);
++    GameMode::exitGameMode(GameMode::kNone);
++
++    // Triangle opens the map, R1 sends Enter, L2 opens the Skilldex.
++    button(SDL_CONTROLLER_BUTTON_Y, true);
++    dispatch();
++    assert((keys == std::vector<int>{KEY_TAB}));
++    button(SDL_CONTROLLER_BUTTON_Y, false);
++    dispatch();
++
++    // R1 now sends Enter. (The touchpad is deliberately not used here: a
++    // distro SDL virtual controller does not expose the touchpad button, only
++    // the PS5 backend does.)
++    keys.clear();
++    button(SDL_CONTROLLER_BUTTON_RIGHTSHOULDER, true);
++    dispatch();
++    assert((keys == std::vector<int>{KEY_RETURN}));
++    button(SDL_CONTROLLER_BUTTON_RIGHTSHOULDER, false);
++    dispatch();
++
++    keys.clear();
++    trigger(SDL_CONTROLLER_AXIS_TRIGGERLEFT, true);
++    dispatch();
++    assert((keys == std::vector<int>{KEY_LOWERCASE_S}));
++    dispatch(); // held: no repeat
++    assert(keys.size() == 1);
++    trigger(SDL_CONTROLLER_AXIS_TRIGGERLEFT, false);
++    dispatch();
++
++    // The Back/right decision follows the remap: L1 is the back button now and
++    // Circle no longer closes a modal.
++    keys.clear();
++    GameMode::enterGameMode(GameMode::kPipboy);
++    button(SDL_CONTROLLER_BUTTON_LEFTSHOULDER, true);
++    read();
++    assert(!mouse.buttons[1] && "a modal must not receive a pad right click");
++    dispatch();
++    assert((keys == std::vector<int>{KEY_ESCAPE}));
++    dispatch();
++    assert(keys.size() == 1);
++    button(SDL_CONTROLLER_BUTTON_LEFTSHOULDER, false);
++    dispatch();
++
++    keys.clear();
++    button(SDL_CONTROLLER_BUTTON_B, true);
++    dispatch();
++    assert(keys.empty() && "circle = right_click must not close a modal");
++    button(SDL_CONTROLLER_BUTTON_B, false);
++    dispatch();
++    GameMode::exitGameMode(GameMode::kPipboy);
++
++    assert(SDL_JoystickDetachVirtual(index) == 0);
++    SDL_JoystickClose(device);
++    directInputFree();
++    SDL_Quit();
++    testAssetRoot.clear();
++    unlink((root + "/control-override.cfg").c_str());
++    rmdir(root.c_str());
++}
++
+ int main()
+ {
+     testStick();
+     testResolutionAwareStickSpeed();
+     testMapPanDirectionsAndRearming();
++    testControlMap();
+     testTriggerModel();
+     testInputSeam();
+     testMouseMerge();
+     testCircleBack();
+     testTriggerShortcuts();
++    testRemapSeam();
+     std::puts("Controller model and CE input seam passed");
+ }
+diff --git a/src/platform/ps5/control_map.cc b/src/platform/ps5/control_map.cc
+new file mode 100644
+index 0000000..d411414
+--- /dev/null
++++ b/src/platform/ps5/control_map.cc
+@@ -0,0 +1,251 @@
++#include "control_map.h"
++
++#include <cerrno>
++#include <cstdio>
++#include <fcntl.h>
++#include <sys/stat.h>
++#include <unistd.h>
++
++#include "kb.h"
++
++namespace fallout::ps5 {
++namespace {
++
++struct ActionName {
++    const char* name;
++    Action action;
++};
++
++constexpr ActionName actionNames[] = {
++    { "none", Action::None },
++    { "left_click", Action::LeftClick },
++    { "right_click", Action::RightClick },
++    { "back_or_right", Action::BackOrRight },
++    { "back", Action::Back },
++    { "enter", Action::Enter },
++    { "escape", Action::Escape },
++    { "inventory", Action::Inventory },
++    { "character", Action::Character },
++    { "pipboy", Action::Pipboy },
++    { "map", Action::Map },
++    { "skilldex", Action::Skilldex },
++    { "swap_hands", Action::SwapHands },
++    { "combat", Action::Combat },
++    { "rest", Action::Rest },
++    { "item_action", Action::ItemAction },
++    { "precision", Action::Precision },
++    { "space", Action::Space },
++    { "arrow_up", Action::ArrowUp },
++    { "arrow_down", Action::ArrowDown },
++    { "arrow_left", Action::ArrowLeft },
++    { "arrow_right", Action::ArrowRight },
++};
++
++struct ButtonName {
++    const char* name;
++    Button button;
++};
++
++constexpr ButtonName buttonNames[] = {
++    { "cross", Cross },
++    { "circle", Circle },
++    { "square", Square },
++    { "triangle", Triangle },
++    { "l1", L1 },
++    { "r1", R1 },
++    { "options", Options },
++    { "r3", R3 },
++    { "up", Up },
++    { "down", Down },
++    { "left", Left },
++    { "right", Right },
++    { "touch", Touch },
++    { "l2", L2 },
++    { "r2", R2 },
++};
++
++std::string_view trim(std::string_view text)
++{
++    constexpr auto whitespace = " \t\r";
++    const auto start = text.find_first_not_of(whitespace);
++    if (start == std::string_view::npos) return {};
++    return text.substr(start, text.find_last_not_of(whitespace) - start + 1);
++}
++
++// Rewrites `map` only when the whole file is well formed. Unrecognised buttons
++// or actions are logged and skipped: one typo must not drop every other line.
++bool parseControls(std::string_view text, ControlMap& map)
++{
++    if (text.find('\0') != std::string_view::npos) return false;
++    ControlMap parsed = map;
++    bool sawSection = false;
++    int lineNumber = 0;
++    while (!text.empty()) {
++        const auto end = text.find('\n');
++        auto line = text.substr(0, end);
++        text.remove_prefix(end == std::string_view::npos ? text.size() : end + 1);
++        ++lineNumber;
++        line = trim(line.substr(0, line.find_first_of(";#")));
++        if (line.empty()) continue;
++        if (line.front() == '[') {
++            if (sawSection || line != "[controls]") return false;
++            sawSection = true;
++            continue;
++        }
++        if (!sawSection) return false;
++        const auto equals = line.find('=');
++        if (equals == std::string_view::npos) return false;
++        const auto key = trim(line.substr(0, equals));
++        const auto value = trim(line.substr(equals + 1));
++        if (key.empty() || value.empty()) return false;
++        std::uint32_t button = 0;
++        if (!controlButtonFromName(key, button)) {
++            fprintf(stderr, "Fallout 2 CE: control override line %d: unknown button '%.*s'\n", lineNumber,
++                static_cast<int>(key.size()), key.data());
++            continue;
++        }
++        Action action = Action::None;
++        if (!controlActionFromName(value, action)) {
++            fprintf(stderr, "Fallout 2 CE: control override line %d: unknown action '%.*s'\n", lineNumber,
++                static_cast<int>(value.size()), value.data());
++            continue;
++        }
++        parsed.actions[buttonIndex(button)] = action;
++    }
++    if (!sawSection) return false;
++    map = parsed;
++    return true;
++}
++
++} // namespace
++
++ControlMap controlMapDefaults()
++{
++    ControlMap map;
++    for (auto& action : map.actions) action = Action::None;
++    map.actions[buttonIndex(Cross)] = Action::LeftClick;
++    map.actions[buttonIndex(Circle)] = Action::BackOrRight;
++    map.actions[buttonIndex(Square)] = Action::Enter;
++    map.actions[buttonIndex(Triangle)] = Action::Inventory;
++    map.actions[buttonIndex(L1)] = Action::Character;
++    map.actions[buttonIndex(R1)] = Action::Pipboy;
++    map.actions[buttonIndex(Options)] = Action::Escape;
++    map.actions[buttonIndex(R3)] = Action::Precision;
++    map.actions[buttonIndex(Up)] = Action::ArrowUp;
++    map.actions[buttonIndex(Down)] = Action::ArrowDown;
++    map.actions[buttonIndex(Left)] = Action::ArrowLeft;
++    map.actions[buttonIndex(Right)] = Action::ArrowRight;
++    // The touchpad is one SDL button, so its left and right halves cannot be
++    // told apart here; Space (end turn) stays on the whole surface.
++    map.actions[buttonIndex(Touch)] = Action::Space;
++    map.actions[buttonIndex(L2)] = Action::Map;
++    map.actions[buttonIndex(R2)] = Action::Skilldex;
++    return map;
++}
++
++ControlLoad controlMapLoad(const char* path, ControlMap& map)
++{
++    const int fd = open(path, O_RDONLY | O_NONBLOCK);
++    if (fd < 0) {
++        if (errno == ENOENT) return ControlLoad::Missing;
++        fprintf(stderr, "Fallout 2 CE: cannot open control override %s (errno=%d)\n", path, errno);
++        return ControlLoad::Invalid;
++    }
++
++    char bytes[1025]; // One extra byte detects a file over the 1 KiB limit.
++    size_t size = 0;
++    struct stat info;
++    bool ok = fstat(fd, &info) == 0 && S_ISREG(info.st_mode);
++    while (ok && size < sizeof(bytes)) {
++        const ssize_t count = read(fd, bytes + size, sizeof(bytes) - size);
++        if (count == 0) break;
++        if (count > 0) {
++            size += count;
++        } else if (errno != EINTR) {
++            ok = false;
++        }
++    }
++    close(fd);
++
++    if (!ok || size == sizeof(bytes) || !parseControls({ bytes, size }, map)) {
++        fprintf(stderr, "Fallout 2 CE: ignoring invalid control override %s\n", path);
++        return ControlLoad::Invalid;
++    }
++    fprintf(stderr, "Fallout 2 CE: control override %s applied\n", path);
++    return ControlLoad::Applied;
++}
++
++ControlMasks controlMasks(const ControlMap& map)
++{
++    ControlMasks masks {};
++    for (int i = 0; i < kButtonCount; ++i) {
++        const std::uint32_t button = 1u << i;
++        switch (map.actions[i]) {
++        case Action::LeftClick: masks.leftClick |= button; break;
++        case Action::RightClick: masks.rightClick |= button; break;
++        case Action::BackOrRight:
++            masks.backOrRight |= button;
++            masks.rightClick |= button;
++            break;
++        case Action::Precision: masks.precision |= button; break;
++        default: break;
++        }
++    }
++    return masks;
++}
++
++int controlActionKey(Action action)
++{
++    switch (action) {
++    case Action::Enter: return KEY_RETURN;
++    case Action::Back:
++    case Action::Escape: return KEY_ESCAPE;
++    case Action::Inventory: return KEY_LOWERCASE_I;
++    case Action::Character: return KEY_LOWERCASE_C;
++    case Action::Pipboy: return KEY_LOWERCASE_P;
++    case Action::Map: return KEY_TAB;
++    case Action::Skilldex: return KEY_LOWERCASE_S;
++    case Action::SwapHands: return KEY_LOWERCASE_B;
++    case Action::Combat: return KEY_LOWERCASE_A;
++    case Action::Rest: return KEY_LOWERCASE_Z;
++    case Action::ItemAction: return KEY_LOWERCASE_N;
++    case Action::Space: return KEY_SPACE;
++    case Action::ArrowUp: return KEY_ARROW_UP;
++    case Action::ArrowDown: return KEY_ARROW_DOWN;
++    case Action::ArrowLeft: return KEY_ARROW_LEFT;
++    case Action::ArrowRight: return KEY_ARROW_RIGHT;
++    default: return -1;
++    }
++}
++
++const char* controlActionName(Action action)
++{
++    for (const auto& entry : actionNames) {
++        if (entry.action == action) return entry.name;
++    }
++    return "none";
++}
++
++bool controlActionFromName(std::string_view name, Action& action)
++{
++    for (const auto& entry : actionNames) {
++        if (name == entry.name) {
++            action = entry.action;
++            return true;
++        }
++    }
++    return false;
++}
++
++bool controlButtonFromName(std::string_view name, std::uint32_t& button)
++{
++    for (const auto& entry : buttonNames) {
++        if (name == entry.name) {
++            button = entry.button;
++            return true;
++        }
++    }
++    return false;
++}
++
++} // namespace fallout::ps5
+diff --git a/src/platform/ps5/control_map.h b/src/platform/ps5/control_map.h
+new file mode 100644
+index 0000000..1b94e7d
+--- /dev/null
++++ b/src/platform/ps5/control_map.h
+@@ -0,0 +1,76 @@
++#ifndef FALLOUT_PS5_CONTROL_MAP_H
++#define FALLOUT_PS5_CONTROL_MAP_H
++
++#include <cstdint>
++#include <string_view>
++
++#include "platform/ps5/pad.h"
++
++namespace fallout::ps5 {
++
++// What a physical control does. The mouse buttons, Back and the CE shortcuts
++// are all actions here so a single runtime file can move any of them.
++enum class Action : std::uint8_t {
++    None,
++    LeftClick,
++    RightClick,
++    // Back (Escape) in modals, right click in the world: the existing rule.
++    BackOrRight,
++    // Escape in every screen, never a mouse button.
++    Back,
++    Enter,
++    Escape,
++    Inventory,
++    Character,
++    Pipboy,
++    Map,
++    Skilldex,
++    SwapHands,
++    Combat,
++    Rest,
++    ItemAction,
++    Precision,
++    Space,
++    ArrowUp,
++    ArrowDown,
++    ArrowLeft,
++    ArrowRight,
++};
++
++struct ControlMap {
++    Action actions[kButtonCount] {};
++};
++
++// Shipped defaults: exactly the bindings the port had before the override
++// existed, plus L2 = map and R2 = skilldex.
++ControlMap controlMapDefaults();
++
++enum class ControlLoad {
++    Applied, // file parsed; `map` replaced (unknown lines are logged and skipped)
++    Missing, // no file at all: silence, keep the defaults
++    Invalid, // unreadable, oversized or malformed: keep the current map
++};
++
++// Reads `[controls]` from `path`. Runs before any UI exists, so failures are
++// reported on stderr only.
++ControlLoad controlMapLoad(const char* path, ControlMap& map);
++
++// Physical buttons whose action is each special case, for the controller.
++struct ControlMasks {
++    std::uint32_t leftClick;
++    std::uint32_t rightClick;
++    std::uint32_t backOrRight;
++    std::uint32_t precision;
++};
++ControlMasks controlMasks(const ControlMap& map);
++
++// CE key for an action, or -1 for actions that are not keyboard shortcuts.
++int controlActionKey(Action action);
++
++const char* controlActionName(Action action);
++bool controlActionFromName(std::string_view name, Action& action);
++bool controlButtonFromName(std::string_view name, std::uint32_t& button);
++
++} // namespace fallout::ps5
++
++#endif
+diff --git a/src/platform/ps5/controller.cc b/src/platform/ps5/controller.cc
+index 9bc84bd..a77f5da 100644
+--- a/src/platform/ps5/controller.cc
++++ b/src/platform/ps5/controller.cc
+@@ -7,9 +7,11 @@
+ #include "game_mouse.h"
+ #include "kb.h"
+ #include "map.h"
++#include "platform/ps5/control_map.h"
+ #include "platform/ps5/map_pan.h"
+ #include "platform/ps5/pad.h"
+ #include "platform/ps5/input_devices.h"
++#include "platform/ps5/startup.h"
+ #include "win32.h"
+ 
+ // Private extension of the pinned PS5 SDL driver: SDL's Attached flag
+@@ -22,6 +24,8 @@ SDL_GameController* controller;
+ bool initialized;
+ Pad pad;
+ MapPan mapPan;
++ControlMap controlMap;
++ControlMasks masks;
+ Uint32 lastTick;
+ std::uint32_t pendingPresses;
+ bool pendingBack;
+@@ -30,24 +34,25 @@ double pointerScaleY = 1;
+ double remainderX;
+ double remainderY;
+ 
++// Physical controls only: what each one *does* comes from the runtime action
++// map (`control-override.cfg`), so a remap never changes this table.
+ constexpr struct Binding {
+     SDL_GameControllerButton sdl;
+     Button pad;
+-    int key;
+ } bindings[] = {
+-    { SDL_CONTROLLER_BUTTON_A, Cross, -1 },
+-    { SDL_CONTROLLER_BUTTON_B, Circle, -1 },
+-    { SDL_CONTROLLER_BUTTON_X, Square, KEY_RETURN },
+-    { SDL_CONTROLLER_BUTTON_Y, Triangle, KEY_LOWERCASE_I },
+-    { SDL_CONTROLLER_BUTTON_LEFTSHOULDER, L1, KEY_LOWERCASE_C },
+-    { SDL_CONTROLLER_BUTTON_RIGHTSHOULDER, R1, KEY_LOWERCASE_P },
+-    { SDL_CONTROLLER_BUTTON_START, Options, KEY_ESCAPE },
+-    { SDL_CONTROLLER_BUTTON_RIGHTSTICK, R3, -1 },
+-    { SDL_CONTROLLER_BUTTON_DPAD_UP, Up, KEY_ARROW_UP },
+-    { SDL_CONTROLLER_BUTTON_DPAD_DOWN, Down, KEY_ARROW_DOWN },
+-    { SDL_CONTROLLER_BUTTON_DPAD_LEFT, Left, KEY_ARROW_LEFT },
+-    { SDL_CONTROLLER_BUTTON_DPAD_RIGHT, Right, KEY_ARROW_RIGHT },
+-    { SDL_CONTROLLER_BUTTON_TOUCHPAD, Touch, KEY_SPACE },
++    { SDL_CONTROLLER_BUTTON_A, Cross },
++    { SDL_CONTROLLER_BUTTON_B, Circle },
++    { SDL_CONTROLLER_BUTTON_X, Square },
++    { SDL_CONTROLLER_BUTTON_Y, Triangle },
++    { SDL_CONTROLLER_BUTTON_LEFTSHOULDER, L1 },
++    { SDL_CONTROLLER_BUTTON_RIGHTSHOULDER, R1 },
++    { SDL_CONTROLLER_BUTTON_START, Options },
++    { SDL_CONTROLLER_BUTTON_RIGHTSTICK, R3 },
++    { SDL_CONTROLLER_BUTTON_DPAD_UP, Up },
++    { SDL_CONTROLLER_BUTTON_DPAD_DOWN, Down },
++    { SDL_CONTROLLER_BUTTON_DPAD_LEFT, Left },
++    { SDL_CONTROLLER_BUTTON_DPAD_RIGHT, Right },
++    { SDL_CONTROLLER_BUTTON_TOUCHPAD, Touch },
+ };
+ 
+ // The analog triggers are read from axes, not buttons, so they carry their own
+@@ -56,10 +61,9 @@ constexpr struct Binding {
+ constexpr struct TriggerBinding {
+     SDL_GameControllerAxis sdl;
+     Button pad;
+-    int key;
+ } triggerBindings[] = {
+-    { SDL_CONTROLLER_AXIS_TRIGGERLEFT, L2, KEY_TAB },          // Map (automap)
+-    { SDL_CONTROLLER_AXIS_TRIGGERRIGHT, R2, KEY_LOWERCASE_S }, // Skilldex
++    { SDL_CONTROLLER_AXIS_TRIGGERLEFT, L2 },
++    { SDL_CONTROLLER_AXIS_TRIGGERRIGHT, R2 },
+ };
+ 
+ // Back/close decision for Circle. Mirrors jaca772's PS4 port: every modal
+@@ -156,11 +160,12 @@ Frame poll()
+     const bool back = gProgramIsActive && circleIsBack();
+     if (gProgramIsActive) {
+         // Held state is per source: OR keeps a drag alive while either the pad
+-        // or the mouse still holds the button.
+-        frame.left = frame.left || external.left;
+-        frame.right = frame.right || external.right;
++        // or the mouse still holds the button. Which pad bits are clicks comes
++        // from the action map, not from fixed Cross/Circle positions.
++        frame.left = external.left || (frame.held & masks.leftClick) != 0;
++        frame.right = external.right || (frame.held & masks.rightClick) != 0;
+         if (back) {
+-            // Circle is Back here: the pad must not also leave a right button
++            // Back owns the screen: the pad must not also leave a right button
+             // pressed in the modal. A real mouse still can.
+             frame.right = external.right;
+         }
+@@ -168,7 +173,7 @@ Frame poll()
+             mouseDeviceAddWheel(external.tilt, external.wheel);
+         }
+     }
+-    if (back && (frame.pressed & Circle) != 0) {
++    if (back && (frame.pressed & masks.backOrRight) != 0) {
+         pendingBack = true;
+     }
+     pendingPresses |= frame.pressed;
+@@ -179,6 +184,15 @@ Frame poll()
+ void controllerInit(int width, int height)
+ {
+     pad = Pad(width, height);
++    // Control bindings first: the parser only needs the asset root, and the
++    // pad must know which button means "precision" before the first poll.
++    controlMap = controlMapDefaults();
++    const auto& root = ps5AssetRoot();
++    if (!root.empty()) {
++        controlMapLoad((root + "/control-override.cfg").c_str(), controlMap);
++    }
++    masks = controlMasks(controlMap);
++    pad.setPrecisionButton(masks.precision);
+     controllerSuspend();
+     initialized = SDL_InitSubSystem(SDL_INIT_GAMECONTROLLER) == 0;
+     if (!initialized) {
+@@ -242,20 +256,19 @@ void controllerDispatchHotkeys(bool enabled, void (*emit)(int))
+     const bool back = pendingBack;
+     pendingBack = false;
+     if (enabled) {
+-        // One Circle press is one Back; it never also becomes a click.
++        // One press on a back/right button is one Back; it never also becomes
++        // a click.
+         if (back) {
+             emit(KEY_ESCAPE);
+         }
+-        for (const auto& binding : bindings) {
+-            if (binding.key != -1 && (presses & binding.pad) != 0) {
+-                emit(binding.key);
+-            }
+-        }
+-        // L2 = Tab (Map), R2 = S (Skilldex). Same one-press-one-action rule as
+-        // the face buttons: only the rising edge collected in `presses` emits.
+-        for (const auto& binding : triggerBindings) {
+-            if (binding.key != -1 && (presses & binding.pad) != 0) {
+-                emit(binding.key);
++        // Every other control emits whatever action it is mapped to. Shortcut
++        // actions resolve to one key, and only the rising edge in `presses`
++        // emits, so a held button never repeats.
++        for (int index = 0; index < kButtonCount; ++index) {
++            if ((presses & (1u << index)) == 0) continue;
++            const int key = controlActionKey(controlMap.actions[index]);
++            if (key != -1) {
++                emit(key);
+             }
+         }
+     }
+diff --git a/src/platform/ps5/pad.h b/src/platform/ps5/pad.h
+index 62f1719..09548da 100644
+--- a/src/platform/ps5/pad.h
++++ b/src/platform/ps5/pad.h
+@@ -25,6 +25,19 @@ inline std::uint32_t triggerButton(int axis, Button button)
+     return axis > TriggerThreshold ? static_cast<std::uint32_t>(button) : 0u;
+ }
+ 
++// One logical slot per physical control, in enum order. The action map
++// (`control_map.h`) is indexed by these.
++constexpr int kButtonCount = 15;
++
++constexpr int buttonIndex(std::uint32_t button)
++{
++    int index = 0;
++    while (index < kButtonCount && (button >> index) != 1u) {
++        ++index;
++    }
++    return index;
++}
++
+ struct Sample {
+     bool connected = false;
+     double x = 0;
+@@ -35,8 +48,12 @@ struct Sample {
+ struct Frame {
+     int x;
+     int y;
++    // Mouse-button state is decided by the action map in the controller, not
++    // here: the same bit can mean click, Back or a shortcut after a remap.
+     bool left;
+     bool right;
++    // Buttons still held after the reconnect/baseline rules.
++    std::uint32_t held;
+     std::uint32_t pressed;
+     std::uint32_t released;
+ };
+@@ -68,6 +85,10 @@ public:
+     // bounds as the stick.
+     void moveBy(int dx, int dy) { move(dx, dy); }
+ 
++    // Which physical button means "precision" (slow pointer while held). The
++    // controller sets this from the action map; R3 until told otherwise.
++    void setPrecisionButton(std::uint32_t button) { precision_ = button; }
++
+     int x() const { return static_cast<int>(x_); }
+     int y() const { return static_cast<int>(y_); }
+ 
+@@ -91,13 +112,13 @@ public:
+                 // Keep horizontal sweep time consistent across logical resolutions,
+                 // using one scale on both axes to preserve the stick direction.
+                 const double scale = width_ / 640.0;
+-                const double speed = ((buttons_ & R3) ? 180.0 : 500.0) * scale * response * response;
++                const double speed = ((buttons_ & precision_) ? 180.0 : 500.0) * scale * response * response;
+                 const double movement = speed * std::min(seconds, 0.05) / length;
+                 move(x * movement, y * movement);
+             }
+         }
+         connected_ = sample.connected;
+-        return {static_cast<int>(x_), static_cast<int>(y_), bool(buttons_ & Cross), bool(buttons_ & Circle),
++        return {static_cast<int>(x_), static_cast<int>(y_), false, false, buttons_,
+             buttons_ & ~before, before & ~buttons_};
+     }
+ 
+@@ -119,6 +140,7 @@ private:
+     double y_ = 0;
+     std::uint32_t buttons_ = 0;
+     std::uint32_t blocked_ = 0;
++    std::uint32_t precision_ = R3;
+     bool connected_ = false;
+ };
+ 

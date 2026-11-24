@@ -90,11 +90,13 @@ Any one of these would have to be true first:
 `ps5/sce_sys/icon0.png` (added by patch `0100`) is **user-supplied AI-generated
 artwork** for this port's launcher tile. It is not third-party artwork: no
 official Fallout image, logo, typeface or recoloured official asset was copied,
-traced or upscaled, so there is no artwork credit to give. It is not offered
-under the GPL-3.0 grant that covers this repository's scripts and documentation;
-if you fork the port, replace the icon with your own.
+traced or upscaled, and **no retail key art, logos or character art is
+included** — the picture is a vault door with the port's own "CE" initials, not
+the game's wordmark. There is no artwork credit to give. It is not offered under
+the GPL-3.0 grant that covers this repository's scripts and documentation; if
+you fork the port, replace the icon with your own.
 
-The title text in the artwork is descriptive: **"Fallout" remains a trademark of
+The image depicts the wasteland setting only: **"Fallout" remains a trademark of
 its owner**, as do the names and marks of the game it belongs to. Nothing here
 grants or implies a licence to those marks, and the icon is not a claim of
 endorsement by, or affiliation with, the trademark owner.
