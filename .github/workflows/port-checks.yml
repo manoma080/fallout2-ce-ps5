@@ -16,6 +16,8 @@ jobs:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
           persist-credentials: false
+      - name: Install host SDL2 headers
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libsdl2-dev
       - name: Fetch the pinned engine and test source preparation
         run: |
           dir="$RUNNER_TEMP/fallout2-ce"

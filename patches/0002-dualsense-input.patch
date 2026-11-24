@@ -1,0 +1,821 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index bec80e5..b36a962 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -473,6 +473,8 @@ if(PS5)
+     set(SDL2_LIBRARIES SDL2::SDL2-static)
+     target_compile_definitions(${EXECUTABLE_NAME} PRIVATE FALLOUT_PS5 SDL_MAIN_HANDLED)
+     target_sources(${EXECUTABLE_NAME} PRIVATE "src/platform/ps5/startup.cc")
++    target_sources(${EXECUTABLE_NAME} PRIVATE "src/platform/ps5/controller.cc")
++    target_include_directories(${EXECUTABLE_NAME} PRIVATE "src")
+ elseif((NOT ${CMAKE_SYSTEM_NAME} MATCHES "Emscripten"))
+     if(FALLOUT_VENDORED)
+         add_subdirectory("third_party/zlib")
+diff --git a/ps5/README.md b/ps5/README.md
+index fdfa86a..29df850 100644
+--- a/ps5/README.md
++++ b/ps5/README.md
+@@ -1,6 +1,6 @@
+ # Fallout 2 CE PS5 core — scratch build
+ 
+-This patch targets `alexbatalov/fallout2-ce` at `df05015d97fed0b2c00ae7d3b13d0cd8711490a7` (the jaca772 PS4 port's reference pin, not its PS4 patch set). It builds the real game target. CE's indexed surface, palette conversion, streaming texture, and logical-size rendering remain intact; the PS5 path uses SDL2 software rendering and its ABGR8888 VideoOut framebuffer. SDL's PS5 AudioOut backend receives CE's normal SDL stream/mixer path. No GL, Vulkan, OpenOrbis, CI, or gamepad-to-mouse mapping.
++This patch targets `alexbatalov/fallout2-ce` at `df05015d97fed0b2c00ae7d3b13d0cd8711490a7` (the jaca772 PS4 port's reference pin, not its PS4 patch set). It builds the real game target. CE's indexed surface, palette conversion, streaming texture, and logical-size rendering remain intact; the PS5 path uses SDL2 software rendering and its ABGR8888 VideoOut framebuffer. SDL's PS5 AudioOut backend receives CE's normal SDL stream/mixer path. The PS5 GameController backend supplies a logical mouse and CE shortcuts. No GL, Vulkan, OpenOrbis, or CI.
+ 
+ ## Build using the local pinned inputs
+ 
+@@ -36,7 +36,16 @@ Image ID `sha256:6b8bf9d8a282e58200cf80d0e8474ddfb4debf38204054b9c9de57c63315f37
+ 
+ ## Validation and next hardware check
+ 
++### Controller
++
++- Left stick moves the pointer (radial deadzone, edge clamp); hold R3 for slower movement. Cross and Circle are left/right mouse buttons, including holds and drags.
++- One press per hold: Square = Enter, Triangle = inventory, L1 = character, R1 = Pip-Boy, Options = Escape, D-pad = arrow keys, touchpad click = Space. Shortcuts have the same meaning as their keys in the current CE screen. No touch-surface gestures, controller text entry/IME, or multiplayer pad routing.
++- `bash ps5/test-controller.sh` runs the portable model and CE input seam on Linux with SDL2 development headers and a host C++17 compiler. It uses a virtual SDL game controller and substitutes only the native driver’s physical-connection result. `ps5/build.sh` applies the controller SDL patch automatically if a previously prepared SDL source cache still has only the base patches.
++- On hardware, check main-menu clicks, an inventory drag, held right click, shortcuts in game and menus, all four screen edges, and unplug/reconnect while holding a click or shortcut. Release and press again after reconnect; the held input should not reactivate by itself. Square can test skipping movies. Save/load with editable text may still need a keyboard.
++
++### Core
++
+ - `bash ps5/test-startup.sh` checks missing directory, each missing archive, non-regular archive, and presence of both with dummy data on the host. Upstream `CXX=clang++ python3 tests/script_serialization_test.py` passed 2,328 writer and 608 reader cases in the Fedora image. The host GCC ASan library was missing; the container Clang run was used instead.
+ - Real target cross-linked to a PS5 module and staged as `PPSA99742.zip`. Presence of VideoOut/AudioOut imports and lack of dynamic application exports checked on the pre-conversion PIE. Converter reported `integrity: valid`; extraction matched the linked ELF except for the named standalone SIE note; CRC, ZIP manifest and checksum verified. No original assets or CE data archives are included.
+-- Console not tested. Initial test should confirm loader acceptance, then missing-data diagnostic in title/kernel log. Supply your own lowercase `master.dat` and `critter.dat` and installation data in a writable directory visible to the title as `/download0/fallout2`. The port changes cwd there and uses CE's existing relative config/save paths, not `/app0`; verify sandbox `chdir`, writes, palette/fades, movies, and AudioOut on hardware. `f2_res.dat` and the optional CE engine data are not staged. No installer, data picker, or automatic import. For controller slice, SDL already provides ScePad and CE drains SDL events in `src/input.cc:_GNW95_process_message`; add the input mapping there without replacing the rendering path.
++- Console not tested. Initial test should confirm loader acceptance, then missing-data diagnostic in title/kernel log. Supply your own lowercase `master.dat` and `critter.dat` and installation data in a writable directory visible to the title as `/download0/fallout2`. The port changes cwd there and uses CE's existing relative config/save paths, not `/app0`; verify sandbox `chdir`, writes, palette/fades, movies, and AudioOut on hardware. `f2_res.dat` and the optional CE engine data are not staged. No installer, data picker, or automatic import.
+ - **Local test only:** the pinned engine uses SUL and the borrowed linked runtime contains GPL code. This is a redistribution risk that a license-text bundle does not resolve; do not publish the combined binary without review/replacement/permission. No source or binary was uploaded.
+diff --git a/ps5/build.sh b/ps5/build.sh
+index 8aa0386..046d091 100644
+--- a/ps5/build.sh
++++ b/ps5/build.sh
+@@ -12,6 +12,15 @@ sdl="$sources/SDL-$sdl_pin"
+ [[ $(git -C "$sources/zlib" rev-parse HEAD) == 51b7f2abdade71cd9bb0e7a373ef2610ec6f9daf ]]
+ printf '%s  %s\n' 869cf9d26ae7ff9f73c05762f0a5cc988655d90bd7ce9167c4d4e0d76634dd31 "$sources/SDL.tar.gz" | sha256sum --check --strict
+ [[ -f "$sdl/.fallout-patched" ]] || { echo 'Apply the three SDL patches using the host preparation step in ps5/README.md.' >&2; exit 1; }
++controller_patch="$ps5/patches/sdl/0004-ps5-expose-physical-pad-connection.patch"
++(
++    cd "$sdl"
++    # Treat the dependency as standalone; don't let git discover the CE checkout.
++    export GIT_CEILING_DIRECTORIES="$sources"
++    if ! git apply --unidiff-zero --check --reverse "$controller_patch" 2>/dev/null; then
++        git apply --unidiff-zero "$controller_patch"
++    fi
++)
+ 
+ bash "$ps5/tools/build-runtime.sh"
+ common=(-G Ninja -DCMAKE_TOOLCHAIN_FILE="$ps5/cmake/ps5.cmake" -DCMAKE_BUILD_TYPE=Release)
+diff --git a/ps5/patches/sdl/0004-ps5-expose-physical-pad-connection.patch b/ps5/patches/sdl/0004-ps5-expose-physical-pad-connection.patch
+new file mode 100644
+index 0000000..f9e36e6
+--- /dev/null
++++ b/ps5/patches/sdl/0004-ps5-expose-physical-pad-connection.patch
+@@ -0,0 +1,23 @@
++--- a/src/joystick/ps5/SDL_ps5joystick.c
+++++ b/src/joystick/ps5/SDL_ps5joystick.c
++@@ -52,0 +53 @@
+++    SDL_bool physically_connected;
++@@ -147,0 +149,8 @@
+++}
+++
+++/* Private static-link extension: Attached only tracks the logged-in user. */
+++SDL_bool SDL_PS5JoystickConnected(SDL_Joystick *joystick);
+++SDL_bool SDL_PS5JoystickConnected(SDL_Joystick *joystick)
+++{
+++    PS5_PadContext *ctx = joystick ? PS5_JoystickGetPadContext(joystick) : NULL;
+++    return ctx ? ctx->physically_connected : SDL_FALSE;
++@@ -227 +236,2 @@
++-    if(err) {
+++    ctx->physically_connected = (!err && pad.connected) ? SDL_TRUE : SDL_FALSE;
+++    if (err) {
++@@ -228,0 +239,2 @@
+++    }
+++    if (!ctx->physically_connected) {
++@@ -367,0 +380,2 @@
+++    ctx->physically_connected = SDL_FALSE;
+++    SDL_zero(ctx->pad);
+diff --git a/ps5/test-controller.sh b/ps5/test-controller.sh
+new file mode 100644
+index 0000000..c9503ae
+--- /dev/null
++++ b/ps5/test-controller.sh
+@@ -0,0 +1,15 @@
++#!/usr/bin/env bash
++set -euo pipefail
++root=$(cd -- "$(dirname -- "$0")/.." && pwd)
++cd "$root"
++work=$(mktemp -d)
++trap 'rm -rf -- "$work"' EXIT
++cxx=${CXX:-c++}
++# Default to host SDL2. The overrides allow using the pinned fork's headers
++# with a host SDL2 runtime on machines without the SDL2 development package.
++read -ra sdl_cflags <<< "${SDL2_CFLAGS:-$(pkg-config --cflags sdl2)}"
++read -ra sdl_libs <<< "${SDL2_LIBS:-$(pkg-config --libs sdl2)}"
++"$cxx" -std=c++17 -O2 -DFALLOUT_PS5 -ffunction-sections -fdata-sections \
++    -Isrc "${sdl_cflags[@]}" ps5/tests/controller_test.cc src/dinput.cc src/platform/ps5/controller.cc \
++    -Wl,--gc-sections "${sdl_libs[@]}" -o "$work/controller_test"
++SDL_VIDEODRIVER=dummy "$work/controller_test"
+diff --git a/ps5/tests/controller_test.cc b/ps5/tests/controller_test.cc
+new file mode 100644
+index 0000000..9cc6d8a
+--- /dev/null
++++ b/ps5/tests/controller_test.cc
+@@ -0,0 +1,157 @@
++#include "dinput.h"
++#include "kb.h"
++#include "platform/ps5/controller.h"
++#include "platform/ps5/pad.h"
++#include "settings.h"
++
++#include <cassert>
++#include <cstdio>
++#include <limits>
++#include <vector>
++
++namespace fallout {
++Settings settings{};
++SDL_Window* gSdlWindow = nullptr;
++bool gProgramIsActive = true;
++int screenGetWidth() { return 640; }
++int screenGetHeight() { return 480; }
++bool screenIsExclusiveFullscreen() { return false; }
++int debugPrint(const char*, ...) { return 0; }
++}
++
++using namespace fallout;
++
++// Stand-in for the PS5-only physical connection flag. Everything else
++// (enumeration, controller mapping, button state) uses actual host SDL2.
++static bool physicalConnection = true;
++extern "C" SDL_bool SDL_PS5JoystickConnected(SDL_Joystick* joystick)
++{
++    return physicalConnection ? SDL_JoystickGetAttached(joystick) : SDL_FALSE;
++}
++
++static std::vector<int> keys;
++static void emit(int key) { keys.push_back(key); }
++
++static void testStick()
++{
++    ps5::Pad pad(640, 480);
++    assert(pad.update({true, 0.10, 0.10}, 0.05).x == 320);
++    auto frame = pad.update({true, 1, 1}, 0.05);
++    assert(frame.x == 337 && frame.y == 257);
++    frame = pad.update({true, 1, 0}, 10.0);
++    assert(frame.x == 362 && frame.y == 257);
++    frame = pad.update({true, 1, 0, ps5::R3}, 0.05);
++    assert(frame.x == 371 && frame.pressed == ps5::R3);
++    frame = pad.update({true, std::numeric_limits<double>::quiet_NaN(), 0}, 0.05);
++    assert(frame.x == 371 && frame.released == ps5::R3);
++    pad.resize(320, 240);
++    frame = pad.update({}, 0);
++    assert(frame.x == 185 && frame.y == 128);
++    pad.setPosition(318, 238);
++    frame = pad.update({true, 1, 1}, 0.05);
++    assert(frame.x == 319 && frame.y == 239);
++    pad.setPosition(1, 1);
++    frame = pad.update({true, -1, -1}, 0.05);
++    assert(frame.x == 0 && frame.y == 0);
++}
++
++static void testInputSeam()
++{
++    assert(SDL_Init(SDL_INIT_VIDEO) == 0);
++    assert(directInputInit());
++    assert(!mouseDeviceUsesRelativeMode());
++    MouseData mouse{};
++    auto read = [&]() { assert(mouseDeviceGetData(&mouse)); };
++    read();
++    assert(mouse.x == 320 && mouse.y == 240);
++
++    const int index = SDL_JoystickAttachVirtual(SDL_JOYSTICK_TYPE_GAMECONTROLLER,
++        SDL_CONTROLLER_AXIS_MAX, SDL_CONTROLLER_BUTTON_MAX, 0);
++    assert(index >= 0 && SDL_IsGameController(index));
++    SDL_Joystick* device = SDL_JoystickOpen(index);
++    assert(device != nullptr);
++    auto button = [&](SDL_GameControllerButton id, bool down) {
++        assert(SDL_JoystickSetVirtualButton(device, id, down) == 0);
++    };
++    auto dispatch = [](bool enabled = true) {
++        SDL_PumpEvents();
++        ps5::controllerDispatchHotkeys(enabled, emit);
++    };
++
++    button(SDL_CONTROLLER_BUTTON_A, true);
++    read();
++    assert(!mouse.buttons[0]); // ignore already-held input on first attach
++    button(SDL_CONTROLLER_BUTTON_A, false);
++    read();
++    button(SDL_CONTROLLER_BUTTON_A, true);
++    button(SDL_CONTROLLER_BUTTON_B, true);
++    read();
++    assert(mouse.buttons[0] && mouse.buttons[1]);
++
++    mouseDeviceSetLogicalPosition(0, 0);
++    read();
++    assert(mouse.x == 0 && mouse.y == 0 && mouse.buttons[0]);
++    assert(SDL_JoystickSetVirtualAxis(device, SDL_CONTROLLER_AXIS_LEFTX, 32767) == 0);
++    SDL_Delay(18);
++    read();
++    assert(mouse.x > 0 && mouse.y == 0 && mouse.buttons[0]);
++    assert(SDL_JoystickSetVirtualAxis(device, SDL_CONTROLLER_AXIS_LEFTX, 0) == 0);
++
++    button(SDL_CONTROLLER_BUTTON_Y, true);
++    read(); // a raw pointer read must not swallow the shortcut edge
++    dispatch();
++    dispatch();
++    assert((keys == std::vector<int>{KEY_LOWERCASE_I}));
++
++    physicalConnection = false;
++    read();
++    assert(SDL_JoystickGetAttached(device) && !mouse.buttons[0] && !mouse.buttons[1]);
++    button(SDL_CONTROLLER_BUTTON_START, true);
++    physicalConnection = true;
++    dispatch();
++    read();
++    assert(!mouse.buttons[0] && !mouse.buttons[1] && keys.size() == 1);
++
++    button(SDL_CONTROLLER_BUTTON_START, false);
++    button(SDL_CONTROLLER_BUTTON_A, false);
++    dispatch();
++    button(SDL_CONTROLLER_BUTTON_START, true);
++    button(SDL_CONTROLLER_BUTTON_A, true);
++    dispatch();
++    read();
++    assert(mouse.buttons[0] && !mouse.buttons[1]);
++    assert((keys == std::vector<int>{KEY_LOWERCASE_I, KEY_ESCAPE}));
++
++    gProgramIsActive = false;
++    ps5::controllerSuspend();
++    read();
++    assert(!mouse.buttons[0]);
++    gProgramIsActive = true;
++    dispatch();
++    read();
++    assert(!mouse.buttons[0] && keys.size() == 2);
++
++    button(SDL_CONTROLLER_BUTTON_X, true);
++    dispatch(false);
++    dispatch();
++    assert(keys.size() == 2);
++
++    button(SDL_CONTROLLER_BUTTON_A, false);
++    read();
++    button(SDL_CONTROLLER_BUTTON_A, true);
++    read();
++    assert(mouse.buttons[0]);
++    assert(SDL_JoystickDetachVirtual(index) == 0);
++    read();
++    assert(!mouse.buttons[0] && !mouse.buttons[1]);
++    SDL_JoystickClose(device);
++    directInputFree();
++    SDL_Quit();
++}
++
++int main()
++{
++    testStick();
++    testInputSeam();
++    std::puts("Controller model and CE input seam passed");
++}
+diff --git a/src/dinput.cc b/src/dinput.cc
+index 465f59b..ac2c24f 100644
+--- a/src/dinput.cc
++++ b/src/dinput.cc
+@@ -6,10 +6,15 @@
+ #include "svga.h"
+ #include "win32.h"
+ 
++#ifdef FALLOUT_PS5
++#include "platform/ps5/controller.h"
++#endif
++
+ namespace fallout {
+ 
+ static int gMouseWheelDeltaX = 0;
+ static int gMouseWheelDeltaY = 0;
++#ifndef FALLOUT_PS5
+ static int mouseWindowMappingWindowWidth = 0;
+ static int mouseWindowMappingWindowHeight = 0;
+ static int mouseWindowMappingLogicalWidth = 0;
+@@ -17,6 +22,7 @@ static int mouseWindowMappingLogicalHeight = 0;
+ static bool mouseRelativeMode = false;
+ 
+ static void mouseDeviceMapWindowToLogicalPosition(int* x, int* y);
++#endif
+ 
+ // 0x4E0400
+ bool directInputInit()
+@@ -32,6 +38,9 @@ bool directInputInit()
+         goto err;
+     }
+ 
++#ifdef FALLOUT_PS5
++    ps5::controllerInit(screenGetWidth(), screenGetHeight());
++#endif
+     return true;
+ 
+ err:
+@@ -44,15 +53,27 @@ err:
+ // 0x4E0478
+ void directInputFree()
+ {
++#ifdef FALLOUT_PS5
++    ps5::controllerFree();
++#endif
+ }
+ 
+ bool mouseDeviceUsesRelativeMode()
+ {
++#ifdef FALLOUT_PS5
++    return false;
++#else
+     return mouseRelativeMode;
++#endif
+ }
+ 
+ bool mouseDeviceInitMode()
+ {
++#ifdef FALLOUT_PS5
++    // The pad owns a logical absolute pointer, not an SDL window cursor.
++    mouseDeviceRefreshWindowMapping();
++    return true;
++#else
+     // "Relative mode" means cursor position is owned by the application, and we move based on mouse deltas
+     // "Absolute mode" means cursor position is controlled by the OS, and we read it directly.
+     // Mouse sensitivity settings can only apply in relative mode.
+@@ -71,6 +92,7 @@ bool mouseDeviceInitMode()
+     mouseRelativeMode = false;
+     mouseDeviceRefreshWindowMapping();
+     return true;
++#endif
+ }
+ 
+ // 0x4E04E8
+@@ -95,6 +117,9 @@ bool mouseDeviceGetData(MouseData* mouseState)
+     // TODO: Move mouse events processing into `GNW95_process_message` and
+     // update mouse position manually.
+     SDL_PumpEvents();
++#ifdef FALLOUT_PS5
++    ps5::controllerReadPointer(*mouseState);
++#else
+     Uint32 buttons = mouseDeviceUsesRelativeMode()
+         ? SDL_GetRelativeMouseState(&(mouseState->x), &(mouseState->y))
+         : SDL_GetMouseState(&(mouseState->x), &(mouseState->y));
+@@ -103,6 +128,7 @@ bool mouseDeviceGetData(MouseData* mouseState)
+     }
+     mouseState->buttons[0] = (buttons & SDL_BUTTON(SDL_BUTTON_LEFT)) != 0;
+     mouseState->buttons[1] = (buttons & SDL_BUTTON(SDL_BUTTON_RIGHT)) != 0;
++#endif
+     mouseState->wheelX = gMouseWheelDeltaX;
+     mouseState->wheelY = gMouseWheelDeltaY;
+ 
+@@ -172,6 +198,7 @@ void handleMouseEvent(SDL_Event* event)
+     }
+ }
+ 
++#ifndef FALLOUT_PS5
+ static void mouseDeviceMapWindowToLogicalPosition(int* x, int* y)
+ {
+     if (mouseWindowMappingWindowWidth <= 0 || mouseWindowMappingWindowHeight <= 0) {
+@@ -181,9 +208,13 @@ static void mouseDeviceMapWindowToLogicalPosition(int* x, int* y)
+     *x = *x * mouseWindowMappingLogicalWidth / mouseWindowMappingWindowWidth;
+     *y = *y * mouseWindowMappingLogicalHeight / mouseWindowMappingWindowHeight;
+ }
++#endif
+ 
+ void mouseDeviceRefreshWindowMapping()
+ {
++#ifdef FALLOUT_PS5
++    ps5::controllerResize(screenGetWidth(), screenGetHeight());
++#else
+     // When mouse is in "absolute mode" and scaling is > 1, we need to transform screen coordinates to game coordinates.
+     // Cache the window sizes so we have them available in mouseDeviceMapWindowToLogicalPosition.
+     // Note: if we add letterboxing or other more complex scaling, we'll have to account for it here.
+@@ -196,10 +227,14 @@ void mouseDeviceRefreshWindowMapping()
+         mouseWindowMappingWindowWidth = 0;
+         mouseWindowMappingWindowHeight = 0;
+     }
++#endif
+ }
+ 
+ void mouseDeviceSetLogicalPosition(int x, int y)
+ {
++#ifdef FALLOUT_PS5
++    ps5::controllerSetPosition(x, y);
++#else
+     if (mouseDeviceUsesRelativeMode()
+         || gSdlWindow == nullptr
+         || mouseWindowMappingLogicalWidth <= 0
+@@ -212,6 +247,7 @@ void mouseDeviceSetLogicalPosition(int x, int y)
+     int windowX = x * mouseWindowMappingWindowWidth / mouseWindowMappingLogicalWidth;
+     int windowY = y * mouseWindowMappingWindowHeight / mouseWindowMappingLogicalHeight;
+     SDL_WarpMouseInWindow(gSdlWindow, windowX, windowY);
++#endif
+ }
+ 
+ } // namespace fallout
+diff --git a/src/input.cc b/src/input.cc
+index c77b846..8b63534 100644
+--- a/src/input.cc
++++ b/src/input.cc
+@@ -22,6 +22,10 @@
+ #include "win32.h"
+ #include "window_manager.h"
+ 
++#ifdef FALLOUT_PS5
++#include "platform/ps5/controller.h"
++#endif
++
+ namespace fallout {
+ 
+ typedef struct InputEvent {
+@@ -307,6 +311,9 @@ void inputEventQueueReset()
+     gInputEventQueueWriteIndex = 0;
+     SDL_Event e;
+     while (SDL_PollEvent(&e)) { } // Clear all input events
++#ifdef FALLOUT_PS5
++    ps5::controllerSuspend();
++#endif
+     sfall_kb_clear_synthetic_key_events();
+ }
+ 
+@@ -1056,6 +1063,9 @@ void _GNW95_process_message()
+                 break;
+             case SDL_WINDOWEVENT_FOCUS_LOST:
+                 gProgramIsActive = false;
++#ifdef FALLOUT_PS5
++                ps5::controllerSuspend();
++#endif
+                 mouseDeviceInitMode();
+                 audioEnginePause();
+                 break;
+@@ -1069,6 +1079,9 @@ void _GNW95_process_message()
+ 
+     touch_process_gesture();
+ 
++#ifdef FALLOUT_PS5
++    ps5::controllerDispatchHotkeys(gProgramIsActive && !keyboardIsDisabled(), enqueueInputEvent);
++#endif
+     if (gProgramIsActive && !keyboardIsDisabled()) {
+         // NOTE: Uninline
+         int tick = getTicks();
+diff --git a/src/mouse.cc b/src/mouse.cc
+index 3feabea..11aafdc 100644
+--- a/src/mouse.cc
++++ b/src/mouse.cc
+@@ -20,6 +20,7 @@ namespace fallout {
+ static void mousePrepareDefaultCursor();
+ static void _mouse_anim();
+ static void _mouse_clip();
++static void mouseSetPositionInternal(int x, int y);
+ 
+ // The default mouse cursor buffer.
+ //
+@@ -152,6 +153,9 @@ int mouseInit()
+     gMouseCursorY = _scr_size.bottom / 2;
+     _raw_x = _scr_size.right / 2;
+     _raw_y = _scr_size.bottom / 2;
++#ifdef FALLOUT_PS5
++    _mouse_set_position(screenGetWidth() / 2, screenGetHeight() / 2);
++#endif
+     _mouse_idle_start_time = getTicks();
+ 
+     return 0;
+@@ -627,7 +631,14 @@ void _mouse_simulate_input(int delta_x, int delta_y, MouseButtonEvent buttons)
+         return;
+     }
+ 
+-    if (delta_x == 0 && delta_y == 0 && buttons == last_buttons) {
++    bool moved = delta_x != 0 || delta_y != 0;
++#ifdef FALLOUT_PS5
++    // Absolute coordinates include (0, 0); don't redraw a stationary pad.
++    if (!mouseDeviceUsesRelativeMode()) {
++        moved = delta_x != gMouseCursorX + _mouse_hotx || delta_y != gMouseCursorY + _mouse_hoty;
++    }
++#endif
++    if (!moved && buttons == last_buttons) {
+         if (last_buttons == MouseButtonEvent::None) {
+             if (!_mouse_idling) {
+                 _mouse_idle_start_time = getTicks();
+@@ -684,7 +695,7 @@ void _mouse_simulate_input(int delta_x, int delta_y, MouseButtonEvent buttons)
+ 
+     _raw_buttons = gMouseEvent;
+ 
+-    if (delta_x != 0 || delta_y != 0) {
++    if (moved) {
+         Rect mouseRect;
+         mouseRect.left = gMouseCursorX;
+         mouseRect.top = gMouseCursorY;
+@@ -694,7 +705,7 @@ void _mouse_simulate_input(int delta_x, int delta_y, MouseButtonEvent buttons)
+             gMouseCursorX += delta_x;
+             gMouseCursorY += delta_y;
+         } else {
+-            _mouse_set_position(delta_x, delta_y);
++            mouseSetPositionInternal(delta_x, delta_y);
+         }
+         _mouse_clip();
+ 
+@@ -756,6 +767,14 @@ void mouseGetPosition(int* xPtr, int* yPtr)
+ 
+ // 0x4CAA04
+ void _mouse_set_position(int x, int y)
++{
++#ifdef FALLOUT_PS5
++    mouseDeviceSetLogicalPosition(x, y);
++#endif
++    mouseSetPositionInternal(x, y);
++}
++
++static void mouseSetPositionInternal(int x, int y)
+ {
+     gMouseCursorX = x - _mouse_hotx;
+     gMouseCursorY = y - _mouse_hoty;
+diff --git a/src/platform/ps5/controller.cc b/src/platform/ps5/controller.cc
+new file mode 100644
+index 0000000..43579f6
+--- /dev/null
++++ b/src/platform/ps5/controller.cc
+@@ -0,0 +1,149 @@
++#include "platform/ps5/controller.h"
++
++#include "debug.h"
++#include "dinput.h"
++#include "kb.h"
++#include "platform/ps5/pad.h"
++#include "win32.h"
++
++// Private extension of the pinned PS5 SDL driver: SDL's Attached flag
++// follows the logged-in user, not the physical pad.
++extern "C" SDL_bool SDL_PS5JoystickConnected(SDL_Joystick* joystick);
++
++namespace fallout::ps5 {
++namespace {
++SDL_GameController* controller;
++bool initialized;
++Pad pad;
++Uint32 lastTick;
++std::uint32_t pendingPresses;
++
++constexpr struct Binding {
++    SDL_GameControllerButton sdl;
++    Button pad;
++    int key;
++} bindings[] = {
++    { SDL_CONTROLLER_BUTTON_A, Cross, -1 },
++    { SDL_CONTROLLER_BUTTON_B, Circle, -1 },
++    { SDL_CONTROLLER_BUTTON_X, Square, KEY_RETURN },
++    { SDL_CONTROLLER_BUTTON_Y, Triangle, KEY_LOWERCASE_I },
++    { SDL_CONTROLLER_BUTTON_LEFTSHOULDER, L1, KEY_LOWERCASE_C },
++    { SDL_CONTROLLER_BUTTON_RIGHTSHOULDER, R1, KEY_LOWERCASE_P },
++    { SDL_CONTROLLER_BUTTON_START, Options, KEY_ESCAPE },
++    { SDL_CONTROLLER_BUTTON_RIGHTSTICK, R3, -1 },
++    { SDL_CONTROLLER_BUTTON_DPAD_UP, Up, KEY_ARROW_UP },
++    { SDL_CONTROLLER_BUTTON_DPAD_DOWN, Down, KEY_ARROW_DOWN },
++    { SDL_CONTROLLER_BUTTON_DPAD_LEFT, Left, KEY_ARROW_LEFT },
++    { SDL_CONTROLLER_BUTTON_DPAD_RIGHT, Right, KEY_ARROW_RIGHT },
++    { SDL_CONTROLLER_BUTTON_TOUCHPAD, Touch, KEY_SPACE },
++};
++
++Frame poll()
++{
++    const Uint32 now = SDL_GetTicks();
++    const double elapsed = (now - lastTick) / 1000.0;
++    lastTick = now;
++
++    if (controller != nullptr && !SDL_GameControllerGetAttached(controller)) {
++        SDL_GameControllerClose(controller);
++        controller = nullptr;
++        controllerSuspend();
++    }
++    if (initialized && gProgramIsActive && controller == nullptr) {
++        for (int index = 0, count = SDL_NumJoysticks(); index < count; ++index) {
++            if (SDL_IsGameController(index)) {
++                controller = SDL_GameControllerOpen(index);
++                if (controller != nullptr) {
++                    break;
++                }
++            }
++        }
++    }
++
++    Sample sample;
++    if (gProgramIsActive && controller != nullptr
++        && SDL_PS5JoystickConnected(SDL_GameControllerGetJoystick(controller))) {
++        sample.connected = true;
++        sample.x = SDL_GameControllerGetAxis(controller, SDL_CONTROLLER_AXIS_LEFTX) / 32767.0;
++        sample.y = SDL_GameControllerGetAxis(controller, SDL_CONTROLLER_AXIS_LEFTY) / 32767.0;
++        for (const auto& binding : bindings) {
++            if (SDL_GameControllerGetButton(controller, binding.sdl)) {
++                sample.buttons |= binding.pad;
++            }
++        }
++    } else {
++        pendingPresses = 0;
++    }
++
++    const auto frame = pad.update(sample, elapsed);
++    pendingPresses |= frame.pressed;
++    return frame;
++}
++} // namespace
++
++void controllerInit(int width, int height)
++{
++    pad = Pad(width, height);
++    controllerSuspend();
++    initialized = SDL_InitSubSystem(SDL_INIT_GAMECONTROLLER) == 0;
++    if (!initialized) {
++        debugPrint("PS5 controller initialization failed: %s\n", SDL_GetError());
++    }
++}
++
++void controllerFree()
++{
++    if (controller != nullptr) {
++        SDL_GameControllerClose(controller);
++        controller = nullptr;
++    }
++    if (initialized) {
++        SDL_QuitSubSystem(SDL_INIT_GAMECONTROLLER);
++        initialized = false;
++    }
++    controllerSuspend();
++}
++
++void controllerResize(int width, int height)
++{
++    pad.resize(width, height);
++}
++
++void controllerSetPosition(int x, int y)
++{
++    pad.setPosition(x, y);
++}
++
++void controllerReadPointer(MouseData& mouse)
++{
++    const auto frame = poll();
++    mouse.x = frame.x;
++    mouse.y = frame.y;
++    mouse.buttons[0] = frame.left;
++    mouse.buttons[1] = frame.right;
++}
++
++void controllerDispatchHotkeys(bool enabled, void (*emit)(int))
++{
++    // Consume edges collected by either the shared event pump or direct
++    // CE mouse reads. Keys never enter SDL's keyboard repeat state.
++    poll();
++    const auto presses = pendingPresses;
++    pendingPresses = 0;
++    if (enabled) {
++        for (const auto& binding : bindings) {
++            if (binding.key != -1 && (presses & binding.pad) != 0) {
++                emit(binding.key);
++            }
++        }
++    }
++}
++
++void controllerSuspend()
++{
++    pad.update({}, 0);
++    pendingPresses = 0;
++    lastTick = SDL_GetTicks();
++}
++
++} // namespace fallout::ps5
+diff --git a/src/platform/ps5/controller.h b/src/platform/ps5/controller.h
+new file mode 100644
+index 0000000..e0a1c78
+--- /dev/null
++++ b/src/platform/ps5/controller.h
+@@ -0,0 +1,18 @@
++#ifndef FALLOUT_PS5_CONTROLLER_H
++#define FALLOUT_PS5_CONTROLLER_H
++
++namespace fallout {
++struct MouseData;
++
++namespace ps5 {
++void controllerInit(int width, int height);
++void controllerFree();
++void controllerResize(int width, int height);
++void controllerSetPosition(int x, int y);
++void controllerReadPointer(MouseData& mouse);
++void controllerDispatchHotkeys(bool enabled, void (*emit)(int));
++void controllerSuspend();
++}
++}
++
++#endif
+diff --git a/src/platform/ps5/pad.h b/src/platform/ps5/pad.h
+new file mode 100644
+index 0000000..2975e17
+--- /dev/null
++++ b/src/platform/ps5/pad.h
+@@ -0,0 +1,107 @@
++#ifndef FALLOUT_PS5_PAD_H
++#define FALLOUT_PS5_PAD_H
++
++#include <algorithm>
++#include <cmath>
++#include <cstdint>
++
++namespace fallout::ps5 {
++
++enum Button : std::uint32_t {
++    Cross = 1u << 0, Circle = 1u << 1, Square = 1u << 2, Triangle = 1u << 3,
++    L1 = 1u << 4, R1 = 1u << 5, Options = 1u << 6, R3 = 1u << 7,
++    Up = 1u << 8, Down = 1u << 9, Left = 1u << 10, Right = 1u << 11,
++    Touch = 1u << 12,
++};
++
++struct Sample {
++    bool connected = false;
++    double x = 0;
++    double y = 0;
++    std::uint32_t buttons = 0;
++};
++
++struct Frame {
++    int x;
++    int y;
++    bool left;
++    bool right;
++    std::uint32_t pressed;
++    std::uint32_t released;
++};
++
++class Pad {
++public:
++    Pad(int width = 1, int height = 1) { resize(width, height); }
++
++    void resize(int width, int height)
++    {
++        width = std::max(1, width);
++        height = std::max(1, height);
++        if (width != width_ || height != height_) {
++            x_ = width_ == 1 ? width / 2.0 : x_ * width / width_;
++            y_ = height_ == 1 ? height / 2.0 : y_ * height / height_;
++            width_ = width;
++            height_ = height;
++            move(0, 0);
++        }
++    }
++
++    void setPosition(int x, int y)
++    {
++        x_ = x;
++        y_ = y;
++        move(0, 0);
++    }
++
++    Frame update(Sample sample, double seconds)
++    {
++        const auto before = buttons_;
++        if (!sample.connected) {
++            buttons_ = blocked_ = 0;
++        } else {
++            if (!connected_) {
++                blocked_ = sample.buttons;
++            }
++            blocked_ &= sample.buttons;
++            buttons_ = sample.buttons & ~blocked_;
++            const double x = axis(sample.x);
++            const double y = axis(sample.y);
++            const double length = std::hypot(x, y);
++            constexpr double deadzone = 0.18;
++            if (length > deadzone && std::isfinite(seconds) && seconds > 0) {
++                const double response = (std::min(length, 1.0) - deadzone) / (1.0 - deadzone);
++                const double speed = ((buttons_ & R3) ? 180.0 : 500.0) * response * response;
++                const double movement = speed * std::min(seconds, 0.05) / length;
++                move(x * movement, y * movement);
++            }
++        }
++        connected_ = sample.connected;
++        return {static_cast<int>(x_), static_cast<int>(y_), bool(buttons_ & Cross), bool(buttons_ & Circle),
++            buttons_ & ~before, before & ~buttons_};
++    }
++
++private:
++    void move(double dx, double dy)
++    {
++        x_ = std::clamp(x_ + dx, 0.0, static_cast<double>(width_ - 1));
++        y_ = std::clamp(y_ + dy, 0.0, static_cast<double>(height_ - 1));
++    }
++
++    static double axis(double value)
++    {
++        return std::isfinite(value) ? std::clamp(value, -1.0, 1.0) : 0.0;
++    }
++
++    int width_ = 1;
++    int height_ = 1;
++    double x_ = 0;
++    double y_ = 0;
++    std::uint32_t buttons_ = 0;
++    std::uint32_t blocked_ = 0;
++    bool connected_ = false;
++};
++
++} // namespace fallout::ps5
++
++#endif
