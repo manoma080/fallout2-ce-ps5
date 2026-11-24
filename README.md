@@ -8,7 +8,13 @@ Fetch [Fallout 2 CE `df05015`](https://github.com/fallout2-ce/fallout2-ce/commit
 
 The current test build expects the game directory to be writable and visible to the running title as `/download0/fallout2`. Loader access and the corresponding transfer path are not hardware-verified. Copy lowercase `master.dat` and `critter.dat` from your own installed PC copy of Fallout 2, not the installer. Keep `patch000.dat` and any later contiguous `patchNNN.dat`, loose `data/`, and `sound/music/` if your installation supplies them. No `.exe` or `.dll` is needed. The baseline does not bundle `ce.dat` or `f2_res.dat`; start without mods or existing saves. The port uses the writable game tree for config and saves.
 
-## Port direction
+## DualSense controls
+
+- Left stick moves the cursor; hold R3 for finer movement. Cross is left click (hold to drag); Circle is right click.
+- Square sends Enter; Triangle opens Inventory; L1 opens the character sheet; R1 opens Pip-Boy. Options sends Escape; the D-pad sends arrow keys; the physical touchpad click sends Space (end turn in combat).
+- Touch-surface gestures and controller text entry are not supported in this build. Boot, physical controller behavior, rendering, audio and save/reload have not been tested on hardware.
+
+## Implementation choices
 
 - Keep the engine's software framebuffer. Present it through the PS5 SDL2 software renderer and VideoOut. This follows [the OpenRCT2 PS5 port](https://github.com/lowbit/ps5-openrct2/blob/e2d9a826846f8c706360df794d5ccc850a1c1ef0/DEVELOPMENT.md#choices-made-in-the-spike) and avoids adding a GPU API just to upload and scale a CPU-rendered frame. Revisit a GL/Vulkan presenter only if hardware measurements or a concrete feature justify it.
 - Build a native title-folder ZIP; keep user-supplied game files and writable saves/configuration out of release artifacts.
