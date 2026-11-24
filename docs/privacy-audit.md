@@ -61,7 +61,8 @@ capture paths, `ftp://` URLs with credentials, `password`, `token`, `ghp_`,
 - No credentials, tokens or keys.
 - The only "password" hits are the GPL-3.0 text in `LICENSE.OpenRCT2-PS5`
   ("must require no special password or key"), which is licence boilerplate.
-- No binaries other than `sce_sys/icon0.png`; the icon is generated artwork.
+- No binaries other than `sce_sys/icon0.png`; the icon is user-supplied
+  generated artwork.
 
 ## Proposed history rewrite — NOT executed
 

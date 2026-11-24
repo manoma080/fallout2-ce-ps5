@@ -42,10 +42,13 @@ if grep -rIq 'core test' "$engine/ps5"; then
     exit 1
 fi
 
-# The launcher icon must be the original artwork, identical to the generator.
-python3 "$root/tools/make-icon.py" --check "$engine/ps5/sce_sys/icon0.png"
-python3 - "$engine/ps5/sce_sys/icon0.png" <<'PY'
+# The launcher icon is user-supplied generated artwork: an exact 512x512 8-bit
+# RGB PNG with a pinned SHA-256. The staging script pins the same digest and
+# re-checks the copy it puts in the title, so the shipped icon is that file.
+icon_sha256=6a5a5e1ac888a48832051b3158795c1f590bd5be3bc8a8d13c9c541e4b2c27e0
+python3 - "$engine/ps5/sce_sys/icon0.png" "$icon_sha256" <<'PY'
 from pathlib import Path
+import hashlib
 import struct
 import sys
 
@@ -54,7 +57,11 @@ assert data[:8] == b"\x89PNG\r\n\x1a\n"
 assert data[12:16] == b"IHDR"
 assert struct.unpack_from(">II", data, 16) == (512, 512)
 assert data[24:26] == b"\x08\x02", "expected 8-bit RGB"
+digest = hashlib.sha256(data).hexdigest()
+assert digest == sys.argv[2], f"{digest} is not the pinned launcher artwork"
 PY
+grep -Fq "icon_sha256=$icon_sha256" "$engine/ps5/stage.sh"
+grep -Fq 'sha256sum "$stage/sce_sys/icon0.png"' "$engine/ps5/stage.sh"
 
 # The staged title ships the 1920x1080, 2x interface override by default.
 test -f "$engine/ps5/display-override.cfg"

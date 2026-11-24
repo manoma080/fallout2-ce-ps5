@@ -11,7 +11,8 @@ this repository can make by adding a licence file.
 
 | Part | Licence |
 | --- | --- |
-| This repository's own code — `tools/*.sh`, `tools/make-icon.py`, workflows, documentation, icon artwork | **GPL-3.0** (see [LICENSE](LICENSE)) |
+| This repository's own code — `tools/*.sh`, workflows, documentation | **GPL-3.0** (see [LICENSE](LICENSE)) |
+| Launcher icon `ps5/sce_sys/icon0.png` (patch `0100`) | **User-supplied generated artwork** — not covered by the GPL-3.0 grant above and not third-party artwork; see [Launcher icon](#launcher-icon). |
 | Fallout 2 Community Edition engine (`alexbatalov/fallout2-ce@df05015`) | **Sustainable Use License 1.0** — [LICENSE.md at the pin](https://github.com/alexbatalov/fallout2-ce/blob/df05015d97fed0b2c00ae7d3b13d0cd8711490a7/LICENSE.md) |
 | Native PS5 runtime adapted from `lowbit/ps5-openrct2@e2d9a82` | **GPL-3.0** — [LICENSE at the pin](https://github.com/lowbit/ps5-openrct2/blob/e2d9a826846f8c706360df794d5ccc850a1c1ef0/LICENSE) |
 | CRT, host converter and `libc.prx` from `mihawk-99/PS5_Vulkan@7f492b4` | **GPL-3.0** — [LICENSE at the pin](https://github.com/mihawk-99/PS5_Vulkan/blob/7f492b4c6f67a4e8c8c67a4272cfeef22abea9cc/LICENSE) |
@@ -83,6 +84,20 @@ Any one of these would have to be true first:
   removed or obscured (SUL, "Limitations"; GPL-3.0 §5).
 - Staged builds include `licenses/` with the upstream texts; keep that folder
   intact when you poke at a locally built package.
+
+## Launcher icon
+
+`ps5/sce_sys/icon0.png` (added by patch `0100`) is **user-supplied AI-generated
+artwork** for this port's launcher tile. It is not third-party artwork: no
+official Fallout image, logo, typeface or recoloured official asset was copied,
+traced or upscaled, so there is no artwork credit to give. It is not offered
+under the GPL-3.0 grant that covers this repository's scripts and documentation;
+if you fork the port, replace the icon with your own.
+
+The title text in the artwork is descriptive: **"Fallout" remains a trademark of
+its owner**, as do the names and marks of the game it belongs to. Nothing here
+grants or implies a licence to those marks, and the icon is not a claim of
+endorsement by, or affiliation with, the trademark owner.
 
 ## No game data, no Sony code
 
