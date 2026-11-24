@@ -34,6 +34,7 @@ patches=(
     0014-circle-back-and-ui-scale.patch
     0015-l2-r2-trigger-shortcuts.patch
     0016-control-override.patch
+    0017-l3-end-turn-touchpad-map.patch
     0100-launcher-icon.patch
 )
 for name in "${patches[@]}"; do
