@@ -83,5 +83,6 @@ if grep -rIq -E '\$HOME/\.hermes|ps5-dev/vulkan-study|/home/[a-z]' "$engine/ps5/
     exit 1
 fi
 
+bash "$root/tools/test-no-radv.sh" "$engine"
 bash "$root/tools/privacy-check.sh"
 echo 'port preparation, identity, icon and privacy checks passed'
