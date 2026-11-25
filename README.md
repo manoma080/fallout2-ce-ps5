@@ -20,7 +20,7 @@ copy of Fallout 2 for the data files, and you build the title yourself.
 - [Build from a clean clone](#build-from-a-clean-clone)
 - [Install on the console](#install-on-the-console)
 - [Runtime paths and saves](#runtime-paths-and-saves)
-- [Display override](#display-override)
+- [Display settings](#display-settings)
 - [Controls](#controls)
 - [Remapping](#remapping)
 - [Keyboard and mouse](#keyboard-and-mouse)
@@ -161,10 +161,11 @@ bash tools/test-core.sh /path/to/another-pristine-engine-checkout
 `tools/test-core.sh` applies the whole series twice (once to prove a dirty tree
 is rejected), checks `test-startup.sh`, runs `test-storage`,
 `test-data-elevation`, `test-controller`, `test-text-dialog`,
-`test-external-input`, `test-display-override` and `test-display-scale`, builds
+`test-external-input`, `test-screen-seed` and `test-display-scale`, builds
 the vendored `ps5/native/` tools and verifies `libc.prx` reproduces its pinned
 SHA-256, checks the app identity, the launcher icon bytes and its pinned
-SHA-256, and checks the shipped `display-override.cfg` and `control-override.cfg`.
+SHA-256, verifies `ps5/stage.sh` pins the 14-member allowlist, and checks the
+shipped `control-override.cfg`.
 `ps5/test-keyboard-link.sh` needs the cross-linked PIE, so it runs after
 `ps5/build.sh` in the pinned image.
 
@@ -179,10 +180,10 @@ SHA-256, and checks the shipped `display-override.cfg` and `control-override.cfg
    naming the missing archive, not a black screen — that is the storage
    preflight working.
 
-The ZIP contains only `eboot.bin`, `sce_module/libc.prx`, `sce_sys/param.json`,
-`sce_sys/icon0.png`, `fallout2/display-override.cfg`,
-`fallout2/control-override.cfg` and `licenses/`. No game
-data is ever packaged; `ps5/stage.sh` allowlists exactly those members.
+The ZIP contains only 14 members: `eboot.bin`, `sce_module/libc.prx`,
+`sce_sys/param.json`, `sce_sys/icon0.png`, `fallout2/control-override.cfg`,
+and `licenses/`. No game data is ever packaged; `ps5/stage.sh` allowlists
+exactly those members.
 
 ## Runtime paths and saves
 
@@ -198,7 +199,7 @@ keeps working on `/download0/fallout2/` and `/app0/fallout2/`.
 
 | Path | Access | Contents |
 | --- | --- | --- |
-| `<app_dir>/fallout2/` | read | Your `master.dat`, `critter.dat`, optional patches, loose `data/`, music, plus `display-override.cfg` and `control-override.cfg`. Uses `/app0/fallout2/` without elevation, or the rediscovered app folder after elevation. |
+| `<app_dir>/fallout2/` | read | Your `master.dat`, `critter.dat`, optional patches, loose `data/`, music, plus `control-override.cfg`. Uses `/app0/fallout2/` without elevation, or the rediscovered app folder after elevation. |
 | `/data/fallout2/fallout2.cfg` (fallback `/download0/fallout2/fallout2.cfg`) | read/write | Display and gameplay settings. |
 | `/data/fallout2/data/SAVEGAME/` (fallback `/download0/fallout2/data/SAVEGAME/`) | read/write | Save slots. |
 | `/data/fallout2/data/` (fallback `/download0/fallout2/data/`) | read/write | Engine map, automap, and proto scratch files. |
@@ -227,15 +228,19 @@ files. A log line `storage ready` means that preflight passed — not that the
 archives parsed. If the writable mount is missing, settings and saves are lost
 on quit.
 
-## Display override
+## Display settings
 
 The PS5 video driver exposes one fixed 1920×1080 ABGR8888 surface. CE renders
 into a logical framebuffer of `resolution / scale`, and SDL upscales that to the
 panel with nearest-neighbour sampling, so `scale` sets how large the fixed-size
 interface (menus, character sheet, dialogue) appears.
 
-The title **ships** `fallout2/display-override.cfg`, staged beside your game
-data and read at `/app0/fallout2/display-override.cfg`:
+Display settings live in `[screen]` inside `fallout2.cfg` (stored at
+`/data/fallout2/fallout2.cfg` when elevated, or `/download0/fallout2/fallout2.cfg`
+otherwise). On first run — before the engine loads settings — the port seeds
+`resolution_x=1920`, `resolution_y=1080`, and `scale=2` **only when each key is
+absent** (creating `[screen]` if needed), never overwrites existing values, and
+never rewrites those keys after startup:
 
 ```ini
 [screen]
@@ -244,40 +249,25 @@ resolution_y=1080
 scale=2
 ```
 
-That is 960×540 logical pixels with a 2× interface; the UI is roughly the
-original 640×480 size. The three settings that matter at 1080p:
+> [!WARNING]
+> **Edit `[screen]` in `fallout2.cfg` only while the game is closed.** At
+> shutdown, `settingsExit()` writes every registered key back from memory, so
+> any edit made while the game is running will be overwritten when you quit.
+
+Recommended console values at 1080p:
 
 | Interface | Logical framebuffer | `[screen]` |
 | --- | --- | --- |
 | 1.0× (small; full widescreen) | 1920×1080 | `resolution_x=1920`, `resolution_y=1080`, `scale=1` |
 | 1.5× | 1280×720 | `resolution_x=1280`, `resolution_y=720`, `scale=1` |
-| 2.0× (shipped default) | 960×540 | `resolution_x=1920`, `resolution_y=1080`, `scale=2` |
+| 2.0× (seeded default) | 960×540 | `resolution_x=1920`, `resolution_y=1080`, `scale=2` |
 
-`scale` is an integer, and the logical size (`resolution / scale`) must stay at
-least 640×480, so other factors are reachable by changing `resolution_x/y` with
-`scale=1` (for example 1200×675 gives 1.6×). Delete the file to fall back to
-`[screen]` in `fallout2.cfg`. The shipped copy is staged on reinstall, so edit
-your own copy only after backing it up.
-
-Accepted grammar, exactly:
-
-- `[screen]` must be the first non-blank, non-comment line; it may appear only
-  once.
-- The three lowercase keys `resolution_x`, `resolution_y`, `scale` are required
-  exactly once each, as `key=value`.
-- Blank lines, spaces and tabs around keys and values, CRLF line endings, and
-  `#` or `;` comments are allowed.
-- Values are decimal integers. `resolution_x` ≤ 1920, `resolution_y` ≤ 1080,
-  `scale` in 1–4. The file must be a regular file of at most 1024 bytes.
-- After integer division by `scale`, both dimensions must still be at least
-  **640×480** logical pixels — that is the engine's minimum.
-- Anything else (unknown key, duplicate, missing key, value out of range, a
-  directory, a FIFO, an oversized file) makes the title ignore the whole file
-  and keep its normal settings. Nothing is copied into `fallout2.cfg`.
-
-Remove the file and relaunch to return to the default. The override changes the
-game's framebuffer, not the console's HDMI mode: intro and menu art may still
-show bars, and widescreen should be judged in gameplay.
+`scale` is an integer, and CE requires the logical size (`resolution / scale`)
+to stay at least **640×480** (falling back to `scale=1` below that). Other
+factors are reachable by changing `resolution_x/y` with `scale=1` (for example
+1200×675 gives 1.6×). Display settings change the game's framebuffer, not the
+console's HDMI mode: intro and menu art may still show bars, and widescreen
+should be judged in gameplay.
 
 ## Controls
 
@@ -439,11 +429,12 @@ by hand, keep `sce_sys/param.json` and `sce_sys/icon0.png` inside the folder,
 and reboot or refresh the home screen afterwards. A package missing the icon or
 with a malformed `param.json` is silently ignored.
 
-**Black bars, a small picture, or a blurry stretched image.** The title ships
-`fallout2/display-override.cfg` (1920×1080, `scale=2` → 960×540 logical, 2×
-interface). Change `scale` or `resolution_x/y` as described above and judge the
-result in gameplay rather than in the intro. The override cannot change the
-console's HDMI output mode.
+**Black bars, a small picture, or a blurry stretched image.** On first run the
+title seeds `[screen]` in `fallout2.cfg` (`1920×1080`, `scale=2` → 960×540
+logical, 2× interface). Edit `scale` or `resolution_x/y` in `fallout2.cfg`
+while the game is closed as described above, and judge the result in gameplay
+rather than in the intro. These settings cannot change the console's HDMI
+output mode.
 
 **Controller not detected.** The pad must be assigned to the user who launched
 the title; a pad on a guest or second account is not visible. Reconnect the pad
@@ -475,7 +466,7 @@ before it. `tools/apply-port.sh` applies exactly this list.
 | `0006-disable-native-keyboard-ime.patch` | SDL fork patch that stops the PS5 video backend from opening `sceKeyboard`/IME at device creation (the title faults there); the engine gets a link check instead. |
 | `0007-native-text-dialog.patch` | On-demand PS5 IME dialog for character names and save descriptions, with the original length limits and validation; the CE editor stays as the fallback. |
 | `0008-shared-filename-dialog.patch` | One filename picker for `.GCD`/`.TXT` save and load lists, so manual names work in both. |
-| `0009-display-override.patch` | `display-override.cfg` parser and `svga.cc` wiring: logical framebuffer from `resolution / scale`, validated against 1920×1080 and a 640×480 minimum. |
+| `0009-display-override.patch` | Historical display override parser and `svga.cc` wiring (retired by `0020`). |
 | `0010-cursor-speed.patch` | Resolution-aware pointer scaling: pad pointer speed follows `screenGetWidth()` instead of assuming 640 px. |
 | `0011-right-stick-map-pan.patch` | Right-stick eight-way map panning in the local map and the player's combat turn. |
 | `0012-right-stick-pan-cadence.patch` | Pan steps at the engine's scroll cooldown instead of once per frame, so the map moves at the normal keyboard cadence. |
@@ -486,14 +477,15 @@ before it. `tools/apply-port.sh` applies exactly this list.
 | `0017-l3-end-turn-touchpad-map.patch` | Default layout follows the pad: touchpad click = map (Tab), L3 click = Space (end turn), a new `l3` button in the override table, and Circle closes the inventory as well as the other screens. |
 | `0018-data-elevation-and-migration.patch` | Resident Lapy JB Daemon `/data` elevation client, `/data/fallout2` state root with `/download0/fallout2` fallback, post-elevation app-dir rediscovery, one-time save/config migration, and host tests. |
 | `0019-self-contained-native-tooling.patch` | Vendors minimal non-Vulkan native tooling (`app_crt.cpp`, `ps5-native-tool`, `libc.prx` clean-room generator + manifests) under `ps5/native/`, removes `.deps/native-app` / `PS5_Vulkan` build dependencies, and trims repeated configure/runtime/link overhead. |
+| `0020-seed-screen-settings.patch` | Retires `display-override.cfg` and its reader; seeds missing `[screen]` keys (`resolution_x=1920`, `resolution_y=1080`, `scale=2`) in `fallout2.cfg` before settings load; updates staging to 14 members and adds host seeding tests. |
 | `0100-launcher-icon.patch` | Replaces the placeholder icon with the user-supplied AI-generated launcher artwork, a 512×512 RGB PNG pinned by SHA-256. |
 
 New slices take the next free `00NN` and must apply after the ones they build
 on; `0100` stays last because it only replaces launcher artwork.
 
-Reproducibility, verified on 2026-11-25 by applying the full series (`0001`–`0019`
+Reproducibility, verified on 2026-11-25 by applying the full series (`0001`–`0020`
 plus `0100`) to a fresh checkout of `df05015` and hashing the result with
-`git write-tree`: `58462361d37b36e3245f88e45abe2d1971300c83`.
+`git write-tree`: `bce442fe5506f0d358ec65c04198e7a059b28738`.
 
 Design notes:
 
