@@ -1,0 +1,1083 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index c1a63b4..4fd671c 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -481,7 +481,7 @@ if(PS5)
+     target_sources(${EXECUTABLE_NAME} PRIVATE "src/platform/ps5/input_devices.cc")
+     target_sources(${EXECUTABLE_NAME} PRIVATE "src/platform/ps5/input_devices_ps5.cc")
+     target_sources(${EXECUTABLE_NAME} PRIVATE "src/platform/ps5/text_dialog.cc")
+-    target_sources(${EXECUTABLE_NAME} PRIVATE "src/platform/ps5/display_override.cc")
++    target_sources(${EXECUTABLE_NAME} PRIVATE "src/platform/ps5/screen_seed.cc")
+     target_include_directories(${EXECUTABLE_NAME} PRIVATE "src")
+ elseif((NOT ${CMAKE_SYSTEM_NAME} MATCHES "Emscripten"))
+     if(FALLOUT_VENDORED)
+diff --git a/ps5/README.md b/ps5/README.md
+index 2f22fd2..172eb43 100644
+--- a/ps5/README.md
++++ b/ps5/README.md
+@@ -38,7 +38,7 @@ Image ID `sha256:6b8bf9d8a282e58200cf80d0e8474ddfb4debf38204054b9c9de57c63315f37
+ - Right stick pans the local isometric map in eight directions during exploration and the player's combat turn, without moving the pointer. Holding it requests one step per eligible gameplay update; the engine's shared 33 ms scroll cooldown and normal map bounds still apply. Edge scrolling takes priority. Menus, dialogue, world map and automap do not use this control. Let the stick return to center to rearm it after focus loss or pad disconnect.
+ - One press per hold: Square = Enter, Triangle = inventory, L1 = character, R1 = Pip-Boy, Options = Escape, D-pad = arrow keys, touchpad click = Tab (map), L3 click = Space (end turn), L2 = Tab (map), R2 = S (Skilldex). Shortcuts have the same meaning as their keys in the current CE screen. No touch-surface gestures or multiplayer pad routing.
+ - L2 and R2 are the analog triggers used as buttons: SDL reports each trigger on an axis that rests at the low end, and the pad treats it as pressed once it passes a quarter-travel threshold (`ps5::TriggerThreshold` in `src/platform/ps5/pad.h`). They enter the same edge/dispatch path as the face buttons, so a held trigger opens the automap or the Skilldex once and a release-then-press opens it again. They are ignored wherever the other shortcuts are ignored (shortcut pump off, pad suspended, pad not physically connected) and cannot interfere with Circle-as-Back: in a modal, Circle still sends exactly one Escape. `ps5/test-controller.sh` covers the threshold, one emission per press, no repeat while held, release-then-press re-emission, the disabled path, reconnect baseline and the Circle interaction.
+-- Bindings are data, not code: `control-override.cfg` beside the game data (`/app0/fallout2/control-override.cfg`, optional, 1 KiB) remaps any button without a rebuild. Same shape as the display override - comments, one `[controls]` section, `button = action` - but tolerant by design: an unknown button or action name is logged and skipped, only a malformed file (no section, a line that is not `button = action`, a second section, oversized, unreadable) is ignored whole. Actions: `left_click`, `right_click`, `back_or_right`, `back`, `enter`, `escape`, `inventory`, `character`, `pipboy`, `map`, `skilldex`, `swap_hands`, `combat`, `rest`, `item_action`, `precision`, `space`, `arrow_up/down/left/right`, `none`. Buttons: `cross`, `circle`, `square`, `triangle`, `l1`, `r1`, `l2`, `r2`, `options`, `r3`, `up`, `down`, `left`, `right`, `touch`. The Back/right rule travels with the remap: whichever button carries `back_or_right` is the right click in the world and Back in modals. The touchpad is a single SDL button - its left and right halves are not distinguishable, so `touch` applies to the whole surface. `ps5/test-controller.sh` covers the parser table (defaults, valid override, unknown action, malformed file, size limit, comments, the shipped file) and remaps through the production seam.
++- Bindings are data, not code: `control-override.cfg` beside the game data (`/app0/fallout2/control-override.cfg`, optional, 1 KiB) remaps any button without a rebuild. Plain INI shape - comments, one `[controls]` section, `button = action` - and tolerant by design: an unknown button or action name is logged and skipped, only a malformed file (no section, a line that is not `button = action`, a second section, oversized, unreadable) is ignored whole. Actions: `left_click`, `right_click`, `back_or_right`, `back`, `enter`, `escape`, `inventory`, `character`, `pipboy`, `map`, `skilldex`, `swap_hands`, `combat`, `rest`, `item_action`, `precision`, `space`, `arrow_up/down/left/right`, `none`. Buttons: `cross`, `circle`, `square`, `triangle`, `l1`, `r1`, `l2`, `r2`, `options`, `r3`, `up`, `down`, `left`, `right`, `touch`. The Back/right rule travels with the remap: whichever button carries `back_or_right` is the right click in the world and Back in modals. The touchpad is a single SDL button - its left and right halves are not distinguishable, so `touch` applies to the whole surface. `ps5/test-controller.sh` covers the parser table (defaults, valid override, unknown action, malformed file, size limit, comments, the shipped file) and remaps through the production seam.
+ - `bash ps5/test-controller.sh` runs the portable model and CE input seam on Linux with SDL2 development headers and a host C++17 compiler. It uses a virtual SDL game controller, a stand-in for the native physical-connection flag, and test doubles for gameplay state and the map scroll destination. `ps5/build.sh` applies the controller SDL patch automatically if a previously prepared SDL source cache still has only the base patches.
+ - On hardware, check main-menu clicks, an inventory drag, held right click, shortcuts in game and menus, all four screen edges, and unplug/reconnect while holding a click or shortcut. Release and press again after reconnect; the held input should not reactivate by itself. Square can test skipping movies.
+ 
+@@ -59,11 +59,11 @@ Image ID `sha256:6b8bf9d8a282e58200cf80d0e8474ddfb4debf38204054b9c9de57c63315f37
+ - `bash ps5/test-text-dialog.sh` exercises the production adapter on Linux with fake Sony exports, a fake keyboard-presence source and real SDL event handling. `bash ps5/test-keyboard-link.sh` inspects the PS5 PIE for the three editor call sites, native IME imports, module-load ordering and absence of SDL keyboard startup and polling.
+ - Console validation is still required: edit and accept a name, then reopen and cancel; save with a distinct description, cancel an overwrite, and verify the original description and save survive a full quit/relaunch. Try both `.GCD` and `.TXT`, including cancel, selection from the list, and overwrite confirmation. Check that closing the modal does not click or trigger a shortcut in the game.
+ 
+-### Display override / interface scale
++### Display settings / interface scale
+ 
+ The PS5 VideoOut backend exposes one fixed 1920x1080 surface (`ps5/SDL` `PS5_VideoInit`). CE renders the whole game - including the 640x480 fixed screens such as Preferences, the character sheet and the options menu - into a logical framebuffer of `resolution / scale`, and SDL's software renderer stretches that texture onto the panel. A CE pixel therefore covers `1920 / logical_width` panel pixels, and the logical size alone decides how large the interface looks. This is why those screens get smaller as the configured resolution grows: at 1920x1080 logical they are drawn 1:1 in a 1920x1080 buffer and occupy only a third of the screen width.
+ 
+-The title now ships `fallout2/display-override.cfg` beside the game data (`/app0/fallout2/display-override.cfg`):
++`fallout2.cfg` in the writable state directory (`/data/fallout2/fallout2.cfg` when elevated, `/download0/fallout2/fallout2.cfg` fallback) is the single source for `[screen]` settings. Before loading `fallout2.cfg` at startup, the port creates `[screen]` if absent and seeds only missing keys among:
+ 
+ ```ini
+ [screen]
+@@ -72,30 +72,30 @@ resolution_y=1080
+ scale=2
+ ```
+ 
+-That is a 960x540 logical framebuffer upscaled 2x: the same widescreen world view, interface and text twice the size of the 1920x1080 case, near the original 640x480 look. Measured with `bash ps5/test-display-scale.sh` on a 1920x1080 software-rendered surface:
++Existing values are never overwritten at startup, and the port never re-seeds those keys after startup. **Edit `[screen]` in `fallout2.cfg` only while the game is closed**: `settingsExit()` writes every registered key back from memory at shutdown, so edits made while the game is running are overwritten on exit.
++
++That default is a 960x540 logical framebuffer upscaled 2x: the same widescreen world view, interface and text twice the size of the 1920x1080 case, near the original 640x480 look. Measured with `bash ps5/test-display-scale.sh` on a 1920x1080 software-rendered surface:
+ 
+ | logical framebuffer | interface/text scale | panel coverage |
+ | --- | --- | --- |
+ | 1920x1080 (`scale=1`) | 1.0x | full, smallest text |
+ | 1600x900 | 1.2x | full |
+ | 1280x720 (`scale=1`) | 1.5x | full |
+-| 960x540 (`scale=2`) | 2.0x | full, shipped default |
++| 960x540 (`scale=2`) | 2.0x | full, seeded default |
+ | 800x600 | 1.8x | 1440x1080, 4:3 side bars |
+ | 640x480 (`scale=1`) | 2.25x | 1440x1080, 4:3 side bars |
+ 
+-`scale` only divides the requested resolution, and the override requires 640x480 or more logical pixels, so at 1080p only `scale=1` (1920x1080) and `scale=2` (960x540) are accepted; `scale=3` would be 640x360 and the whole file is rejected as invalid. Any other factor is still reachable by setting `resolution_x/y` directly (for example 1200x675 for 1.6x). Integer factors keep the nearest-neighbour upscale crisp; 1.5x and 1.2x look softer on text.
+-
+-The three lowercase keys are required exactly once. Blank lines, spaces/tabs, CRLF, and `#` or `;` comments are allowed. Values are decimal integers; the requested size cannot exceed 1920x1080, scale must be 1-4, and dividing both dimensions by scale must leave at least 640x480 logical pixels. A missing or invalid file leaves normal settings in effect; no values are copied into `/download0/fallout2/fallout2.cfg`. Delete the shipped file (or edit it) to go back to whatever `[screen]` in `fallout2.cfg` says; the reinstall puts the default back. Saves and all other settings are unaffected.
++`scale` only divides the requested resolution, and CE requires at least 640x480 logical pixels (falling back to `scale=1` below that), so at 1080p only `scale=1` (1920x1080) and `scale=2` (960x540) apply. Any other factor is reachable by setting `resolution_x/y` directly with `scale=1` (for example 1200x675 for 1.6x). Integer factors keep the nearest-neighbour upscale crisp; 1.5x and 1.2x look softer on text.
+ 
+ This is a whole-framebuffer scale, not a per-widget UI scale. It is the only knob CE has: the fixed 640x480 screens have no scale-aware layout, so a genuine UI-scale setting would mean rendering those screens into an offscreen buffer and upscaling every draw call - an engine rewrite that is not part of this port. Upstream CE's `[screen] scale` is this same mechanism (the `f2_res.ini` `SCALE_2X` key migrates into it); `f2_res.dat` is used only for high-resolution art assets.
+ 
+-`bash ps5/test-display-override.sh` exercises the real PS5-conditional video initialization with host SDL2's dummy video driver and checks that the shipped file yields 960x540. `bash ps5/test-display-scale.sh` measures the logical-to-panel mapping above. On hardware, check the `display override` and `display logical=... window=... renderer_output=...` startup lines after relaunch, then check widescreen gameplay, controller pointer alignment and UI legibility in Preferences, the character sheet and dialogue.
++`bash ps5/test-screen-seed.sh` exercises `fallout2.cfg` `[screen]` seeding and the real PS5-conditional video initialization with host SDL2's dummy video driver, proving seeded first runs yield 960x540 and existing edits survive. `bash ps5/test-display-scale.sh` measures the logical-to-panel mapping above. On hardware, check the `seeded [screen]` and `display logical=... window=... renderer_output=...` startup lines, then check widescreen gameplay, controller pointer alignment and UI legibility in Preferences, the character sheet and dialogue.
+ 
+ ### Core
+ 
+ - `bash ps5/test-startup.sh` runs the Linux storage regression with dummy archives and an unrelated working directory. It rejects any call to `chdir` or `getcwd` and checks archive/loose/music resolution, state-only save enumeration, compressed save data, and config replacement/readback. It requires host SDL2 and zlib development files, Python 3 and a C++17 toolchain.
+ - Package checks: real PS5 game target cross-link, valid SELF, extracted ELF comparison (allowing only the standalone SIE note), ZIP CRC and manifest verification. No original game data or CE archives are included.
+-- Supply your own lowercase `master.dat` and `critter.dat` in the title’s `fallout2/` subdirectory (`/data/homebrew/PPSA99742/fallout2/` over FTP). See **Storage and first console run** below for asset root discovery, `/data/fallout2` elevation vs `/download0/fallout2` fallback, and one-time state migration. The title ZIP includes `sce_sys/icon0.png` and default `.cfg` overrides but no game data.
++- Supply your own lowercase `master.dat` and `critter.dat` in the title’s `fallout2/` subdirectory (`/data/homebrew/PPSA99742/fallout2/` over FTP). See **Storage and first console run** below for asset root discovery, `/data/fallout2` elevation vs `/download0/fallout2` fallback, and one-time state migration. The title ZIP includes `sce_sys/icon0.png` and the commented `control-override.cfg`, with no game data.
+ 
+ ### Storage and first console run
+ 
+diff --git a/ps5/display-override.cfg b/ps5/display-override.cfg
+deleted file mode 100644
+index 45a967b..0000000
+--- a/ps5/display-override.cfg
++++ /dev/null
+@@ -1,12 +0,0 @@
+-# Fallout 2 CE on PS5.
+-#
+-# VideoOut is a fixed 1920x1080 surface, so the logical framebuffer size
+-# (resolution / scale) decides how large the fixed-size interface appears:
+-# CE draws menus, the character sheet and text at 1:1 and SDL upscales the
+-# framebuffer. scale=2 renders at 960x540 and doubles every CE pixel, close to
+-# the original 640x480 look and legible from a couch. See ps5/README.md for
+-# measured alternatives. Delete this file to use [screen] from fallout2.cfg.
+-[screen]
+-resolution_x=1920
+-resolution_y=1080
+-scale=2
+diff --git a/ps5/stage.sh b/ps5/stage.sh
+index 9539bcc..382085b 100644
+--- a/ps5/stage.sh
++++ b/ps5/stage.sh
+@@ -64,8 +64,6 @@ assert expected == got, 'SELF extraction changed bytes outside the standalone SC
+ PY
+ cp "$libc_prx" "$stage/sce_module/"
+ cp "$param" "$stage/sce_sys/"
+-# Default display policy: 960x540 logical upscaled 2x on the fixed 1080p panel.
+-cp "$ps5/display-override.cfg" "$stage/fallout2/"
+ # Commented default bindings; the port works without it.
+ cp "$ps5/control-override.cfg" "$stage/fallout2/"
+ cp "$icon" "$stage/sce_sys/"
+@@ -85,12 +83,13 @@ python3 - "$work" "$title" <<'PY'
+ import pathlib, sys, zipfile
+ root, title = pathlib.Path(sys.argv[1]), sys.argv[2]
+ # Explicit allowlist: no game data, user cfg, saves or build tree. The one
+-# shipped cfg is the display override that sits beside the user's game data.
++# shipped cfg is the commented control override that sits beside the user's game data.
+ paths = ['eboot.bin', 'sce_module/libc.prx', 'sce_sys/param.json', 'sce_sys/icon0.png',
+-    'fallout2/display-override.cfg', 'fallout2/control-override.cfg']
++    'fallout2/control-override.cfg']
+ paths += ['licenses/' + name for name in (
+     'Fallout2-CE.txt', 'OpenRCT2-PS5.txt', 'ps5-native-tooling.txt', 'SDL2.txt',
+     'zlib.txt', 'fpattern.txt', 'lodepng.txt', 'stb_vorbis.txt', 'NOTICES.md')]
++assert len(paths) == 14, len(paths)
+ app = root / title
+ assert {str(p.relative_to(app)) for p in app.rglob('*') if p.is_file()} == set(paths)
+ archive = root / (title + '.zip')
+diff --git a/ps5/test-display-override.sh b/ps5/test-display-override.sh
+deleted file mode 100644
+index 0263d5d..0000000
+--- a/ps5/test-display-override.sh
++++ /dev/null
+@@ -1,76 +0,0 @@
+-#!/usr/bin/env bash
+-set -euo pipefail
+-cd -- "$(dirname -- "$0")/.."
+-root=$PWD
+-tmp=$(mktemp -d)
+-trap 'rm -rf -- "$tmp"' EXIT
+-mkdir -p "$tmp/assets" "$tmp/state" "$tmp/decoy"
+-printf x >"$tmp/assets/master.dat"
+-printf y >"$tmp/assets/critter.dat"
+-printf '[screen]\nresolution_x=800\nresolution_y=600\nscale=1\n' >"$tmp/state/fallout2.cfg"
+-cp "$tmp/state/fallout2.cfg" "$tmp/expected.cfg"
+-read -ra sdl_cflags <<< "${SDL2_CFLAGS:-$(pkg-config --cflags sdl2)}"
+-read -ra sdl_libs <<< "${SDL2_LIBS:-$(pkg-config --libs sdl2)}"
+-# Compile the real game video startup with the SDL software backend on a dummy desktop.
+-"${CXX:-c++}" -std=c++17 -DFALLOUT_PS5 -ffunction-sections -fdata-sections \
+-    -Isrc "${sdl_cflags[@]}" ps5/tests/display_override_test.cc src/svga.cc src/draw.cc \
+-    src/fps_limiter.cc src/platform/ps5/startup.cc src/platform/ps5/display_override.cc "${sdl_libs[@]}" \
+-    -Wl,--gc-sections -o "$tmp/test"
+-cd "$tmp/decoy"
+-printf '[screen]\nresolution_x=1920\nresolution_y=1080\nscale=1\n' > display-override.cfg
+-cp display-override.cfg "$tmp/state/display-override.cfg"
+-override="$tmp/assets/display-override.cfg"
+-run() {
+-    if ! SDL_VIDEODRIVER=dummy "$tmp/test" "$tmp/assets" "$tmp/state" "$1" "$2" 2>"$tmp/log"; then
+-        cat "$tmp/log" >&2
+-        return 1
+-    fi
+-    grep -Eq "display logical=${1}x${2} window=[1-9][0-9]*x[1-9][0-9]* renderer_output=[1-9][0-9]*x[1-9][0-9]*$" "$tmp/log"
+-    cmp "$tmp/expected.cfg" "$tmp/state/fallout2.cfg"
+-}
+-invalid() {
+-    run 800 600
+-    grep -Fq 'ignoring invalid display override' "$tmp/log"
+-}
+-run 800 600 # Missing; do not consult state or cwd.
+-! grep -Fq 'display override' "$tmp/log"
+-cp display-override.cfg "$override"
+-run 1920 1080
+-cmp display-override.cfg "$override"
+-printf '# example\r\n [screen] \r\nresolution_x = 1600 ; comment\r\nresolution_y = 1000\r\nscale = 2' >"$override"
+-run 800 500
+-# The file the title ships must parse and produce a 960x540 logical framebuffer.
+-cp "$root/ps5/display-override.cfg" "$override"
+-run 960 540
+-
+-for values in '1921 1080 1' '1920 1081 1' '639 480 1' '640 479 1' \
+-    '1280 959 2' '1919 1080 4' '1920 1080 0' '1920 1080 5' \
+-    '99999999999999999999999 1080 1' '1920px 1080 1' '1920 1080 -1'; do
+-    read -r x y scale <<< "$values"
+-    printf '[screen]\nresolution_x=%s\nresolution_y=%s\nscale=%s\n' "$x" "$y" "$scale" >"$override"
+-    invalid
+-done
+-printf '[screen]\nresolution_x=1920\nresolution_y=1080\n' >"$override"
+-invalid
+-cp display-override.cfg "$override"
+-printf 'scale=1\n' >>"$override"
+-invalid
+-cp display-override.cfg "$override"
+-printf '[preferences]\nmusic_volume=0\n' >>"$override"
+-invalid
+-cp display-override.cfg "$override"
+-printf '\0' >>"$override"
+-invalid
+-cp display-override.cfg "$override"
+-printf '%1024s' '' >>"$override"
+-invalid
+-rm "$override"
+-mkdir "$override"
+-invalid
+-rmdir "$override"
+-mkfifo "$override"
+-invalid
+-rm "$override"
+-run 800 600
+-! grep -Fq 'display override' "$tmp/log"
+-echo 'PS5 display override and SDL software renderer tests passed'
+diff --git a/ps5/test-screen-seed.sh b/ps5/test-screen-seed.sh
+new file mode 100755
+index 0000000..96d6c22
+--- /dev/null
++++ b/ps5/test-screen-seed.sh
+@@ -0,0 +1,69 @@
++#!/usr/bin/env bash
++set -euo pipefail
++cd -- "$(dirname -- "$0")/.."
++tmp=$(mktemp -d)
++trap 'rm -rf -- "$tmp"' EXIT
++mkdir -p "$tmp/assets" "$tmp/state" "$tmp/decoy"
++printf x >"$tmp/assets/master.dat"
++printf y >"$tmp/assets/critter.dat"
++read -ra sdl_cflags <<< "${SDL2_CFLAGS:-$(pkg-config --cflags sdl2)}"
++read -ra sdl_libs <<< "${SDL2_LIBS:-$(pkg-config --libs sdl2)}"
++"${CC:-cc}" -Dunix=1 -Ithird_party/fpattern/include -c third_party/fpattern/src/fpattern.c -o "$tmp/fpattern.o"
++"${CC:-cc}" -Ithird_party/fpattern/include -DFPAT_WINDOWS_PATHS \
++    -Dfpattern_isvalid=fpattern_windows_isvalid -Dfpattern_match=fpattern_windows_match \
++    -Dfpattern_matchn=fpattern_windows_matchn -c third_party/fpattern/src/fpattern.c -o "$tmp/fpattern-windows.o"
++"${CXX:-c++}" -std=c++17 -Wall -Wextra -DFALLOUT_PS5 -ffunction-sections -fdata-sections \
++    -Isrc -Ithird_party/fpattern/include "${sdl_cflags[@]}" \
++    ps5/tests/screen_seed_test.cc \
++    src/platform/ps5/screen_seed.cc \
++    src/platform/ps5/startup.cc \
++    src/svga.cc \
++    src/draw.cc \
++    src/fps_limiter.cc \
++    src/config.cc \
++    src/dictionary.cc \
++    src/memory.cc \
++    src/platform_compat.cc \
++    src/xfile.cc \
++    src/dfile.cc \
++    src/file_find.cc \
++    src/db.cc \
++    src/file_utils.cc \
++    src/sfall_filesystem.cc \
++    "$tmp/fpattern.o" "$tmp/fpattern-windows.o" \
++    -Wl,--gc-sections "${sdl_libs[@]}" -lz -o "$tmp/test"
++
++cd "$tmp/decoy"
++run_case() {
++    local mode=$1
++    if ! SDL_VIDEODRIVER=dummy "$tmp/test" "$mode" "$tmp/assets" "$tmp/state" 2>"$tmp/log"; then
++        cat "$tmp/log" >&2
++        return 1
++    fi
++    test ! -e "$tmp/state/fallout2.cfg.tmp"
++}
++
++run_case first-run
++test "$(grep -c 'seeded \[screen\]' "$tmp/log")" = 1
++grep -Fq 'seeded [screen] in ' "$tmp/log"
++grep -Fq ': resolution_x=1920 resolution_y=1080 scale=2' "$tmp/log"
++grep -Eq 'display logical=960x540 window=[1-9][0-9]*x[1-9][0-9]* renderer_output=[1-9][0-9]*x[1-9][0-9]*$' "$tmp/log"
++
++run_case preserve-existing
++! grep -Fq 'seeded [screen]' "$tmp/log"
++grep -Eq 'display logical=1280x720 window=[1-9][0-9]*x[1-9][0-9]* renderer_output=[1-9][0-9]*x[1-9][0-9]*$' "$tmp/log"
++
++run_case partial-screen
++test "$(grep -c 'seeded \[screen\]' "$tmp/log")" = 1
++grep -Fq ': resolution_y=1080 scale=2' "$tmp/log"
++! grep -Fq 'resolution_x=' "$tmp/log"
++
++run_case missing-section
++test "$(grep -c 'seeded \[screen\]' "$tmp/log")" = 1
++grep -Fq ': resolution_x=1920 resolution_y=1080 scale=2' "$tmp/log"
++
++run_case empty-and-case
++test "$(grep -c 'seeded \[screen\]' "$tmp/log")" = 1
++grep -Fq ': resolution_x=1920 resolution_y=1080 scale=2' "$tmp/log"
++
++echo 'PS5 screen settings seeding and SDL software renderer tests passed'
+diff --git a/ps5/tests/display_override_test.cc b/ps5/tests/display_override_test.cc
+deleted file mode 100644
+index a400139..0000000
+--- a/ps5/tests/display_override_test.cc
++++ /dev/null
+@@ -1,51 +0,0 @@
+-#include <SDL.h>
+-
+-#include <cassert>
+-#include <cstdlib>
+-
+-#include "game.h"
+-#include "mouse.h"
+-#include "platform/ps5/startup.h"
+-#include "settings.h"
+-#include "svga.h"
+-#include "win32.h"
+-
+-namespace fallout {
+-Settings settings;
+-const char* gProgramWindowTitle = "Display override test";
+-bool gProgramIsActive = true;
+-WindowDrawingProc2* _mouse_blit_trans;
+-WINDOWDRAWINGPROC _mouse_blit;
+-}
+-
+-int main(int argc, char** argv)
+-{
+-    using namespace fallout;
+-    assert(argc == 5);
+-    assert(ps5InitializeStorage(argv[1], argv[2]));
+-    assert(SDL_Init(SDL_INIT_VIDEO) == 0);
+-    settings.screen.resolution_x = 800;
+-    settings.screen.resolution_y = 600;
+-    settings.screen.scale = 1;
+-    assert(_GNW95_init_mode_ex(640, 480, 8) == 0);
+-
+-    int width = atoi(argv[3]);
+-    int height = atoi(argv[4]);
+-    assert(_scr_size.right + 1 == width && _scr_size.bottom + 1 == height);
+-    assert(gSdlSurface->w == width && gSdlSurface->h == height);
+-    int w, h;
+-    assert(SDL_QueryTexture(gSdlTexture, nullptr, nullptr, &w, &h) == 0);
+-    assert(w == width && h == height);
+-    SDL_RenderGetLogicalSize(gSdlRenderer, &w, &h);
+-    assert(w == width && h == height);
+-    assert(settings.screen.resolution_x == 800 && settings.screen.resolution_y == 600 && settings.screen.scale == 1);
+-    // The fullscreen dummy desktop is fixed regardless of the requested window size.
+-    assert(SDL_GetRendererOutputSize(gSdlRenderer, &w, &h) == 0);
+-    assert(w > 0 && h > 0);
+-    SDL_FreeSurface(gSdlTextureSurface);
+-    SDL_DestroyTexture(gSdlTexture);
+-    SDL_DestroyRenderer(gSdlRenderer);
+-    directDrawFree();
+-    SDL_DestroyWindow(gSdlWindow);
+-    SDL_Quit();
+-}
+diff --git a/ps5/tests/display_scale_test.cc b/ps5/tests/display_scale_test.cc
+index 75969d4..c625e76 100644
+--- a/ps5/tests/display_scale_test.cc
++++ b/ps5/tests/display_scale_test.cc
+@@ -168,12 +168,12 @@ int main()
+     check(renderer, 1920, 1080, 0, 0, 1920, 1080, 1.0);
+     // Midway: 1.5x UI, still 16:9, no bars.
+     check(renderer, 1280, 720, 0, 0, 1920, 1080, 1.5);
+-    // scale=2 in display-override.cfg at 1080p: 960x540, 2x UI.
++    // Default seeded [screen] at 1080p (scale=2): 960x540, 2x UI.
+     check(renderer, 960, 540, 0, 0, 1920, 1080, 2.0);
+     // 4:3 and 5:4 logical framebuffers keep their aspect: 1440x1080 with bars.
+     check(renderer, 640, 480, -1, -1, 1440, 1080, 2.25);
+     check(renderer, 800, 600, -1, -1, 1440, 1080, 1.8);
+-    // 3x at 1080p would need 640x360, which the override rejects (min 480 high).
++    // 3x at 1080p would need 640x360, which CE rejects (min 480 high, falls back to scale=1).
+     check(renderer, 640, 360, 0, 0, 1920, 1080, 3.0);
+ 
+     SDL_DestroyRenderer(renderer);
+diff --git a/ps5/tests/screen_seed_test.cc b/ps5/tests/screen_seed_test.cc
+new file mode 100644
+index 0000000..d6d2c60
+--- /dev/null
++++ b/ps5/tests/screen_seed_test.cc
+@@ -0,0 +1,208 @@
++#include <SDL.h>
++
++#include <cassert>
++#include <cerrno>
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#include <fcntl.h>
++#include <string>
++#include <unistd.h>
++
++#include "config.h"
++#include "game.h"
++#include "mouse.h"
++#include "platform/ps5/screen_seed.h"
++#include "platform/ps5/startup.h"
++#include "settings.h"
++#include "svga.h"
++#include "win32.h"
++
++namespace fallout {
++Settings settings;
++const char* gProgramWindowTitle = "Screen seed test";
++bool gProgramIsActive = true;
++WindowDrawingProc2* _mouse_blit_trans;
++WINDOWDRAWINGPROC _mouse_blit;
++int debugPrint(const char*, ...) { return 0; }
++} // namespace fallout
++
++namespace {
++
++std::string readWholeFile(const std::string& path)
++{
++    const int fd = ::open(path.c_str(), O_RDONLY);
++    assert(fd >= 0);
++    std::string out;
++    char buf[4096];
++    for (;;) {
++        const ssize_t n = ::read(fd, buf, sizeof(buf));
++        if (n < 0) {
++            if (errno == EINTR) continue;
++            assert(false);
++        }
++        if (n == 0) break;
++        out.append(buf, static_cast<size_t>(n));
++    }
++    assert(::close(fd) == 0);
++    return out;
++}
++
++void writeWholeFile(const std::string& path, const std::string& content)
++{
++    const int fd = ::open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
++    assert(fd >= 0);
++    size_t offset = 0;
++    while (offset < content.size()) {
++        const ssize_t n = ::write(fd, content.data() + offset, content.size() - offset);
++        assert(n > 0);
++        offset += static_cast<size_t>(n);
++    }
++    assert(::close(fd) == 0);
++}
++
++void loadScreenSettingsFromCfg(const std::string& cfgPath)
++{
++    using namespace fallout;
++    settings.screen = ScreenSettings{};
++    Config cfg{};
++    assert(configInit(&cfg));
++    assert(configRead(&cfg, cfgPath.c_str(), false));
++    configGetInt(&cfg, "screen", "resolution_x", &settings.screen.resolution_x);
++    configGetInt(&cfg, "screen", "resolution_y", &settings.screen.resolution_y);
++    configGetInt(&cfg, "screen", "scale", &settings.screen.scale);
++    configFree(&cfg);
++}
++
++void verifyLogicalVideoMode(int expectedWidth, int expectedHeight)
++{
++    using namespace fallout;
++    assert(SDL_Init(SDL_INIT_VIDEO) == 0);
++    assert(_GNW95_init_mode_ex(640, 480, 8) == 0);
++    assert(_scr_size.right + 1 == expectedWidth && _scr_size.bottom + 1 == expectedHeight);
++    assert(gSdlSurface->w == expectedWidth && gSdlSurface->h == expectedHeight);
++    int w = 0;
++    int h = 0;
++    assert(SDL_QueryTexture(gSdlTexture, nullptr, nullptr, &w, &h) == 0);
++    assert(w == expectedWidth && h == expectedHeight);
++    SDL_RenderGetLogicalSize(gSdlRenderer, &w, &h);
++    assert(w == expectedWidth && h == expectedHeight);
++    assert(SDL_GetRendererOutputSize(gSdlRenderer, &w, &h) == 0);
++    assert(w > 0 && h > 0);
++    SDL_FreeSurface(gSdlTextureSurface);
++    gSdlTextureSurface = nullptr;
++    SDL_DestroyTexture(gSdlTexture);
++    gSdlTexture = nullptr;
++    SDL_DestroyRenderer(gSdlRenderer);
++    gSdlRenderer = nullptr;
++    directDrawFree();
++    SDL_DestroyWindow(gSdlWindow);
++    gSdlWindow = nullptr;
++    SDL_Quit();
++}
++
++} // namespace
++
++int main(int argc, char** argv)
++{
++    using namespace fallout;
++    assert(argc == 4);
++    const std::string mode = argv[1];
++    const std::string assets = argv[2];
++    const std::string state = argv[3];
++    const std::string cfgPath = state + "/fallout2.cfg";
++
++    assert(ps5InitializeStorage(assets.c_str(), state.c_str()));
++
++    if (mode == "first-run") {
++        ::unlink(cfgPath.c_str());
++        assert(ps5SeedScreenSettings(cfgPath.c_str()));
++        const std::string seeded = readWholeFile(cfgPath);
++        assert(::access((cfgPath + ".tmp").c_str(), F_OK) != 0);
++
++        loadScreenSettingsFromCfg(cfgPath);
++        assert(settings.screen.resolution_x == 1920);
++        assert(settings.screen.resolution_y == 1080);
++        assert(settings.screen.scale == 2);
++        verifyLogicalVideoMode(960, 540);
++
++        // Second run must be a no-op.
++        assert(!ps5SeedScreenSettings(cfgPath.c_str()));
++        assert(readWholeFile(cfgPath) == seeded);
++    } else if (mode == "preserve-existing") {
++        const std::string original =
++            "[ui]\niface_bar_mode=1\n\n"
++            "[screen]\n; keep me\nresolution_x=1280\nresolution_y=720\nscale=1\n\n"
++            "[sound]\nmusic_volume=12345\n";
++        writeWholeFile(cfgPath, original);
++
++        assert(!ps5SeedScreenSettings(cfgPath.c_str()));
++        assert(readWholeFile(cfgPath) == original);
++
++        loadScreenSettingsFromCfg(cfgPath);
++        assert(settings.screen.resolution_x == 1280);
++        assert(settings.screen.resolution_y == 720);
++        assert(settings.screen.scale == 1);
++        verifyLogicalVideoMode(1280, 720);
++    } else if (mode == "partial-screen") {
++        const std::string original =
++            "[ui]\niface_bar_mode=1\n\n"
++            "[screen]\n; user note\nresolution_x=1280\nwindowed=0\n\n"
++            "[sound]\nmusic_volume=12345\n";
++        writeWholeFile(cfgPath, original);
++
++        assert(ps5SeedScreenSettings(cfgPath.c_str()));
++        const std::string after = readWholeFile(cfgPath);
++        assert(after.find("[ui]\niface_bar_mode=1\n") != std::string::npos);
++        assert(after.find("; user note\nresolution_x=1280\nwindowed=0\n") != std::string::npos);
++        assert(after.find("[sound]\nmusic_volume=12345\n") != std::string::npos);
++
++        Config cfg{};
++        assert(configInit(&cfg));
++        assert(configRead(&cfg, cfgPath.c_str(), false));
++        int v = 0;
++        assert(configGetInt(&cfg, "ui", "iface_bar_mode", &v) && v == 1);
++        assert(configGetInt(&cfg, "sound", "music_volume", &v) && v == 12345);
++        assert(configGetInt(&cfg, "screen", "resolution_x", &v) && v == 1280);
++        assert(configGetInt(&cfg, "screen", "windowed", &v) && v == 0);
++        assert(configGetInt(&cfg, "screen", "resolution_y", &v) && v == 1080);
++        assert(configGetInt(&cfg, "screen", "scale", &v) && v == 2);
++        configFree(&cfg);
++
++        assert(!ps5SeedScreenSettings(cfgPath.c_str()));
++        assert(readWholeFile(cfgPath) == after);
++    } else if (mode == "missing-section") {
++        const std::string original = "[ui]\niface_bar_mode=1\n\n[sound]\nmusic_volume=12345";
++        writeWholeFile(cfgPath, original);
++
++        assert(ps5SeedScreenSettings(cfgPath.c_str()));
++        const std::string after = readWholeFile(cfgPath);
++        assert(after.find("[ui]\niface_bar_mode=1\n\n[sound]\nmusic_volume=12345\n\n[screen]\n") != std::string::npos);
++
++        Config cfg{};
++        assert(configInit(&cfg));
++        assert(configRead(&cfg, cfgPath.c_str(), false));
++        int v = 0;
++        assert(configGetInt(&cfg, "ui", "iface_bar_mode", &v) && v == 1);
++        assert(configGetInt(&cfg, "sound", "music_volume", &v) && v == 12345);
++        assert(configGetInt(&cfg, "screen", "resolution_x", &v) && v == 1920);
++        assert(configGetInt(&cfg, "screen", "resolution_y", &v) && v == 1080);
++        assert(configGetInt(&cfg, "screen", "scale", &v) && v == 2);
++        configFree(&cfg);
++    } else if (mode == "empty-and-case") {
++        const std::string emptyScreen = "[screen]\n\n[ui]\niface_bar_mode=1\n";
++        writeWholeFile(cfgPath, emptyScreen);
++        assert(ps5SeedScreenSettings(cfgPath.c_str()));
++        const std::string afterEmpty = readWholeFile(cfgPath);
++        assert(afterEmpty.find("[screen]\nresolution_x=1920\nresolution_y=1080\nscale=2\n\n[ui]\niface_bar_mode=1\n") != std::string::npos);
++
++        const std::string crlfCase = "[SCREEN]\r\nResolution_X = 800 ; comment\r\nresolution_y=600\r\nSCALE=1\r\n";
++        writeWholeFile(cfgPath, crlfCase);
++        assert(!ps5SeedScreenSettings(cfgPath.c_str()));
++        assert(readWholeFile(cfgPath) == crlfCase);
++    } else {
++        return 2;
++    }
++
++    return 0;
++}
+diff --git a/src/game_config.cc b/src/game_config.cc
+index b4ef808..2b0e46d 100644
+--- a/src/game_config.cc
++++ b/src/game_config.cc
+@@ -1,6 +1,7 @@
+ #include "game_config.h"
+ 
+ #ifdef FALLOUT_PS5
++#include "platform/ps5/screen_seed.h"
+ #include "platform/ps5/startup.h"
+ #endif
+ #include "debug.h"
+@@ -133,6 +134,9 @@ bool gameConfigInit(bool isMapper, int argc, char** argv)
+ #ifdef FALLOUT_PS5
+     (void)configFileName;
+     snprintf(gGameConfigFilePath, sizeof(gGameConfigFilePath), "%s/fallout2.cfg", ps5StateRoot().c_str());
++    if (!isMapper) {
++        ps5SeedScreenSettings(gGameConfigFilePath);
++    }
+ #else
+     char* executable = argv[0];
+     char* ch = strrchr(executable, '\\');
+diff --git a/src/platform/ps5/display_override.cc b/src/platform/ps5/display_override.cc
+deleted file mode 100644
+index b75a599..0000000
+--- a/src/platform/ps5/display_override.cc
++++ /dev/null
+@@ -1,109 +0,0 @@
+-#include "display_override.h"
+-
+-#include <cerrno>
+-#include <cstdio>
+-#include <fcntl.h>
+-#include <string_view>
+-#include <sys/stat.h>
+-#include <unistd.h>
+-
+-#include "startup.h"
+-
+-namespace fallout {
+-namespace {
+-
+-std::string_view trim(std::string_view text)
+-{
+-    constexpr auto whitespace = " \t\r";
+-    const auto start = text.find_first_not_of(whitespace);
+-    if (start == std::string_view::npos) return {};
+-    return text.substr(start, text.find_last_not_of(whitespace) - start + 1);
+-}
+-
+-bool parseNumber(std::string_view text, int& result, int max)
+-{
+-    if (result != 0 || text.empty()) return false;
+-    int value = 0;
+-    for (const char ch : text) {
+-        if (ch < '0' || ch > '9') return false;
+-        value = value * 10 + (ch - '0');
+-        if (value > max) return false;
+-    }
+-    result = value;
+-    return value > 0;
+-}
+-
+-bool parseDisplayOverride(std::string_view text, int& width, int& height, int& scale)
+-{
+-    if (text.find('\0') != std::string_view::npos) return false;
+-    bool foundScreen = false;
+-    while (!text.empty()) {
+-        const auto end = text.find('\n');
+-        auto line = text.substr(0, end);
+-        text.remove_prefix(end == std::string_view::npos ? text.size() : end + 1);
+-        line = trim(line.substr(0, line.find_first_of(";#")));
+-        if (line.empty()) continue;
+-        if (!foundScreen) {
+-            if (line != "[screen]") return false;
+-            foundScreen = true;
+-            continue;
+-        }
+-        const auto equals = line.find('=');
+-        if (equals == std::string_view::npos) return false;
+-        const auto key = trim(line.substr(0, equals));
+-        const auto value = trim(line.substr(equals + 1));
+-        if (key == "resolution_x") {
+-            if (!parseNumber(value, width, 1920)) return false;
+-        } else if (key == "resolution_y") {
+-            if (!parseNumber(value, height, 1080)) return false;
+-        } else if (key == "scale") {
+-            if (!parseNumber(value, scale, 4)) return false;
+-        } else {
+-            return false;
+-        }
+-    }
+-    // Match the engine's integer division and minimum logical framebuffer.
+-    return scale != 0 && width / scale >= 640 && height / scale >= 480;
+-}
+-
+-} // namespace
+-
+-void ps5ApplyDisplayOverride(int& width, int& height, int& scale)
+-{
+-    if (ps5AssetRoot().empty()) return;
+-    const std::string path = ps5AssetRoot() + "/display-override.cfg";
+-    const int fd = open(path.c_str(), O_RDONLY | O_NONBLOCK);
+-    if (fd < 0) {
+-        if (errno != ENOENT) fprintf(stderr, "Fallout 2 CE: cannot open display override %s (errno=%d)\n", path.c_str(), errno);
+-        return;
+-    }
+-
+-    char bytes[1025]; // One extra byte detects a file over the 1 KiB limit.
+-    size_t size = 0;
+-    struct stat info;
+-    bool ok = fstat(fd, &info) == 0 && S_ISREG(info.st_mode);
+-    while (ok && size < sizeof(bytes)) {
+-        const ssize_t count = read(fd, bytes + size, sizeof(bytes) - size);
+-        if (count == 0) break;
+-        if (count > 0) {
+-            size += count;
+-        } else if (errno != EINTR) {
+-            ok = false;
+-        }
+-    }
+-    close(fd);
+-
+-    int requestedWidth = 0, requestedHeight = 0, requestedScale = 0;
+-    if (!ok || size == sizeof(bytes)
+-        || !parseDisplayOverride({ bytes, size }, requestedWidth, requestedHeight, requestedScale)) {
+-        fprintf(stderr, "Fallout 2 CE: ignoring invalid display override %s\n", path.c_str());
+-        return;
+-    }
+-
+-    width = requestedWidth;
+-    height = requestedHeight;
+-    scale = requestedScale;
+-    fprintf(stderr, "Fallout 2 CE: display override %s: requested=%dx%d scale=%d\n", path.c_str(), width, height, scale);
+-}
+-
+-} // namespace fallout
+diff --git a/src/platform/ps5/display_override.h b/src/platform/ps5/display_override.h
+deleted file mode 100644
+index db0dda2..0000000
+--- a/src/platform/ps5/display_override.h
++++ /dev/null
+@@ -1,11 +0,0 @@
+-#ifndef FALLOUT_PLATFORM_PS5_DISPLAY_OVERRIDE_H_
+-#define FALLOUT_PLATFORM_PS5_DISPLAY_OVERRIDE_H_
+-
+-namespace fallout {
+-
+-// Replaces all three requested display values only if the asset override is valid.
+-void ps5ApplyDisplayOverride(int& width, int& height, int& scale);
+-
+-} // namespace fallout
+-
+-#endif
+diff --git a/src/platform/ps5/screen_seed.cc b/src/platform/ps5/screen_seed.cc
+new file mode 100644
+index 0000000..a4198f0
+--- /dev/null
++++ b/src/platform/ps5/screen_seed.cc
+@@ -0,0 +1,303 @@
++#include "platform/ps5/screen_seed.h"
++
++#include <cctype>
++#include <cerrno>
++#include <cstdio>
++#include <cstring>
++#include <fcntl.h>
++#include <string>
++#include <string_view>
++#include <sys/stat.h>
++#include <unistd.h>
++#include <vector>
++
++namespace fallout {
++namespace {
++
++constexpr size_t kMaxConfigBytes = 4 * 1024 * 1024;
++
++std::string_view trimWhitespace(std::string_view text)
++{
++    constexpr std::string_view kWhitespace = " \t\r\n";
++    const size_t start = text.find_first_not_of(kWhitespace);
++    if (start == std::string_view::npos) {
++        return {};
++    }
++    const size_t end = text.find_last_not_of(kWhitespace);
++    return text.substr(start, end - start + 1);
++}
++
++std::string_view stripCommentAndTrim(std::string_view line)
++{
++    const size_t comment = line.find_first_of(";#");
++    if (comment != std::string_view::npos) {
++        line = line.substr(0, comment);
++    }
++    return trimWhitespace(line);
++}
++
++bool iequals(std::string_view lhs, std::string_view rhs)
++{
++    if (lhs.size() != rhs.size()) {
++        return false;
++    }
++    for (size_t i = 0; i < lhs.size(); ++i) {
++        const unsigned char a = static_cast<unsigned char>(lhs[i]);
++        const unsigned char b = static_cast<unsigned char>(rhs[i]);
++        if (std::tolower(a) != std::tolower(b)) {
++            return false;
++        }
++    }
++    return true;
++}
++
++bool readExistingConfig(const char* configPath, std::string& content, bool& exists)
++{
++    content.clear();
++    exists = false;
++
++    const int fd = ::open(configPath, O_RDONLY | O_NONBLOCK);
++    if (fd < 0) {
++        if (errno == ENOENT) {
++            return true;
++        }
++        fprintf(stderr, "Fallout 2 CE: cannot seed [screen] in %s: %s\n", configPath, strerror(errno));
++        return false;
++    }
++
++    exists = true;
++    struct stat info {};
++    int readErrno = 0;
++    bool ok = (::fstat(fd, &info) == 0);
++    if (!ok) {
++        readErrno = errno;
++    } else if (!S_ISREG(info.st_mode)) {
++        ok = false;
++        readErrno = EINVAL;
++    }
++
++    char buffer[4096];
++    while (ok) {
++        const ssize_t count = ::read(fd, buffer, sizeof(buffer));
++        if (count == 0) {
++            break;
++        }
++        if (count < 0) {
++            if (errno == EINTR) {
++                continue;
++            }
++            ok = false;
++            readErrno = errno;
++            break;
++        }
++        if (content.size() + static_cast<size_t>(count) > kMaxConfigBytes) {
++            ok = false;
++            readErrno = EFBIG;
++            break;
++        }
++        content.append(buffer, static_cast<size_t>(count));
++    }
++
++    if (::close(fd) != 0 && ok) {
++        ok = false;
++        readErrno = errno;
++    }
++
++    if (!ok) {
++        fprintf(stderr, "Fallout 2 CE: cannot seed [screen] in %s: %s\n", configPath, strerror(readErrno));
++    }
++    return ok;
++}
++
++std::vector<std::string_view> splitRawLines(std::string_view text)
++{
++    std::vector<std::string_view> lines;
++    size_t start = 0;
++    while (start < text.size()) {
++        const size_t nl = text.find('\n', start);
++        if (nl == std::string_view::npos) {
++            lines.push_back(text.substr(start));
++            break;
++        }
++        lines.push_back(text.substr(start, nl - start + 1));
++        start = nl + 1;
++    }
++    return lines;
++}
++
++bool writeAll(int fd, const char* data, size_t remaining)
++{
++    size_t offset = 0;
++    while (offset < remaining) {
++        const ssize_t written = ::write(fd, data + offset, remaining - offset);
++        if (written < 0) {
++            if (errno == EINTR) {
++                continue;
++            }
++            return false;
++        }
++        if (written == 0) {
++            errno = EIO;
++            return false;
++        }
++        offset += static_cast<size_t>(written);
++    }
++    return true;
++}
++
++bool writeAtomic(const char* configPath, const std::string& data)
++{
++    const std::string tempPath = std::string(configPath) + ".tmp";
++    const int fd = ::open(tempPath.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
++    if (fd < 0) {
++        fprintf(stderr, "Fallout 2 CE: cannot seed [screen] in %s: %s\n", configPath, strerror(errno));
++        return false;
++    }
++
++    const bool wrote = writeAll(fd, data.data(), data.size());
++    int err = wrote ? 0 : errno;
++    if (::close(fd) != 0 && wrote) {
++        err = errno;
++    }
++
++    if (err != 0) {
++        ::unlink(tempPath.c_str());
++        fprintf(stderr, "Fallout 2 CE: cannot seed [screen] in %s: %s\n", configPath, strerror(err));
++        return false;
++    }
++
++    if (::rename(tempPath.c_str(), configPath) != 0) {
++        err = errno;
++        ::unlink(tempPath.c_str());
++        fprintf(stderr, "Fallout 2 CE: cannot seed [screen] in %s: %s\n", configPath, strerror(err));
++        return false;
++    }
++
++    return true;
++}
++
++} // namespace
++
++bool ps5SeedScreenSettings(const char* configPath)
++{
++    if (configPath == nullptr || configPath[0] == '\0') {
++        return false;
++    }
++
++    std::string existing;
++    bool fileExists = false;
++    if (!readExistingConfig(configPath, existing, fileExists)) {
++        return false;
++    }
++    (void)fileExists;
++
++    const std::vector<std::string_view> lines = splitRawLines(existing);
++    const std::string_view eol = (existing.find("\r\n") != std::string::npos) ? "\r\n" : "\n";
++
++    bool inScreen = false;
++    bool hasScreenSection = false;
++    size_t screenInsertAfter = 0;
++    bool hasResolutionX = false;
++    bool hasResolutionY = false;
++    bool hasScale = false;
++
++    for (size_t i = 0; i < lines.size(); ++i) {
++        const std::string_view clean = stripCommentAndTrim(lines[i]);
++        if (clean.empty()) {
++            continue;
++        }
++        if (clean.front() == '[') {
++            const size_t close = clean.find(']');
++            if (close != std::string_view::npos) {
++                const std::string_view section = trimWhitespace(clean.substr(1, close - 1));
++                inScreen = iequals(section, "screen");
++                if (inScreen) {
++                    hasScreenSection = true;
++                    screenInsertAfter = i;
++                }
++                continue;
++            }
++        }
++        if (inScreen) {
++            screenInsertAfter = i;
++            const size_t eq = clean.find('=');
++            if (eq != std::string_view::npos) {
++                const std::string_view key = trimWhitespace(clean.substr(0, eq));
++                if (iequals(key, "resolution_x")) {
++                    hasResolutionX = true;
++                } else if (iequals(key, "resolution_y")) {
++                    hasResolutionY = true;
++                } else if (iequals(key, "scale")) {
++                    hasScale = true;
++                }
++            }
++        }
++    }
++
++    std::vector<std::string> missing;
++    if (!hasResolutionX) {
++        missing.push_back("resolution_x=" + std::to_string(kPs5DefaultScreenWidth));
++    }
++    if (!hasResolutionY) {
++        missing.push_back("resolution_y=" + std::to_string(kPs5DefaultScreenHeight));
++    }
++    if (!hasScale) {
++        missing.push_back("scale=" + std::to_string(kPs5DefaultScreenScale));
++    }
++
++    if (missing.empty()) {
++        return false;
++    }
++
++    std::string updated;
++    updated.reserve(existing.size() + 128);
++
++    if (hasScreenSection) {
++        for (size_t i = 0; i <= screenInsertAfter; ++i) {
++            updated.append(lines[i]);
++        }
++        if (lines[screenInsertAfter].empty() || lines[screenInsertAfter].back() != '\n') {
++            updated.append(eol);
++        }
++        for (const std::string& entry : missing) {
++            updated.append(entry);
++            updated.append(eol);
++        }
++        for (size_t i = screenInsertAfter + 1; i < lines.size(); ++i) {
++            updated.append(lines[i]);
++        }
++    } else {
++        updated.append(existing);
++        if (!lines.empty()) {
++            const std::string_view last = lines.back();
++            if (last.empty() || last.back() != '\n') {
++                updated.append(eol);
++            }
++            if (last != "\n" && last != "\r\n") {
++                updated.append(eol);
++            }
++        }
++        updated.append("[screen]");
++        updated.append(eol);
++        for (const std::string& entry : missing) {
++            updated.append(entry);
++            updated.append(eol);
++        }
++    }
++
++    if (!writeAtomic(configPath, updated)) {
++        return false;
++    }
++
++    std::string summary;
++    for (size_t i = 0; i < missing.size(); ++i) {
++        if (i > 0) {
++            summary += ' ';
++        }
++        summary += missing[i];
++    }
++    fprintf(stderr, "Fallout 2 CE: seeded [screen] in %s: %s\n", configPath, summary.c_str());
++    return true;
++}
++
++} // namespace fallout
+diff --git a/src/platform/ps5/screen_seed.h b/src/platform/ps5/screen_seed.h
+new file mode 100644
+index 0000000..38f4e1c
+--- /dev/null
++++ b/src/platform/ps5/screen_seed.h
+@@ -0,0 +1,16 @@
++#ifndef FALLOUT_PLATFORM_PS5_SCREEN_SEED_H_
++#define FALLOUT_PLATFORM_PS5_SCREEN_SEED_H_
++
++namespace fallout {
++
++constexpr int kPs5DefaultScreenWidth = 1920;
++constexpr int kPs5DefaultScreenHeight = 1080;
++constexpr int kPs5DefaultScreenScale = 2;
++
++// Seeds missing [screen] display keys in fallout2.cfg before settings load.
++// Returns true if any missing key was written, false if nothing changed or on error.
++bool ps5SeedScreenSettings(const char* configPath);
++
++} // namespace fallout
++
++#endif
+diff --git a/src/svga.cc b/src/svga.cc
+index 32e1a4e..8b33a98 100644
+--- a/src/svga.cc
++++ b/src/svga.cc
+@@ -23,10 +23,6 @@
+ #include "window_manager.h"
+ #include "window_manager_private.h"
+ 
+-#ifdef FALLOUT_PS5
+-#include "platform/ps5/display_override.h"
+-#endif
+-
+ namespace fallout {
+ 
+ static bool createRenderer(int width, int height);
+@@ -117,10 +113,6 @@ int _GNW95_init_mode_ex(int width, int height, int bpp)
+     width = settings.screen.resolution_x;
+     height = settings.screen.resolution_y;
+     int scale = settings.screen.scale;
+-#ifdef FALLOUT_PS5
+-    // Select video dimensions without mutating the settings that get saved.
+-    ps5ApplyDisplayOverride(width, height, scale);
+-#endif
+ 
+     // Only allow scaling if resulting game resolution is >= 640x480
+     if ((width / scale) < 640 || (height / scale) < 480) {

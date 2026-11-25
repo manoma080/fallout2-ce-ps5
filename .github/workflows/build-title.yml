@@ -165,7 +165,6 @@ jobs:
               "PPSA99742/sce_module/libc.prx",
               "PPSA99742/sce_sys/param.json",
               "PPSA99742/sce_sys/icon0.png",
-              "PPSA99742/fallout2/display-override.cfg",
               "PPSA99742/fallout2/control-override.cfg",
               "PPSA99742/licenses/Fallout2-CE.txt",
               "PPSA99742/licenses/OpenRCT2-PS5.txt",
@@ -178,7 +177,7 @@ jobs:
               "PPSA99742/licenses/NOTICES.md",
           }
           names = set(z.namelist())
-          assert len(z.namelist()) == 15 and names == expected_members, names
+          assert len(z.namelist()) == 14 and names == expected_members, names
           assert not any(n.lower().endswith((".dat", ".exe", ".dll")) for n in names), names
           assert hashlib.sha256(z.read("PPSA99742/sce_module/libc.prx")).hexdigest() == \
               os.environ["LIBC_SHA256"]

@@ -24,11 +24,12 @@ test -f "$engine/ps5/test-startup.sh"
 grep -Fq 'test-storage.sh' "$engine/ps5/test-startup.sh"
 
 for test in test-storage test-data-elevation test-controller test-text-dialog \
-            test-external-input test-display-override test-display-scale; do
+            test-external-input test-screen-seed test-display-scale; do
     bash "$engine/ps5/$test.sh"
 done
 grep -Fq 'ps5::prepareStorage()' "$engine/src/win32.cc"
 grep -Fq 'ps5InitializeStorage(storage.assetRoot.c_str(), storage.stateRoot.c_str())' "$engine/src/win32.cc"
+grep -Fq 'ps5SeedScreenSettings' "$engine/src/game_config.cc"
 
 # Vendored native tooling must exist with GPL-3.0-or-later headers and build
 # the byte-identical clean-room libc.prx on the host without external checkouts.
@@ -110,12 +111,22 @@ PY
 grep -Fq "icon_sha256=$icon_sha256" "$engine/ps5/stage.sh"
 grep -Fq 'sha256sum "$stage/sce_sys/icon0.png"' "$engine/ps5/stage.sh"
 
-# The staged title ships the 1920x1080, 2x interface override by default.
-test -f "$engine/ps5/display-override.cfg"
-grep -Fq 'resolution_x=1920' "$engine/ps5/display-override.cfg"
-grep -Fq 'resolution_y=1080' "$engine/ps5/display-override.cfg"
-grep -Fq 'scale=2' "$engine/ps5/display-override.cfg"
-grep -Fq "'fallout2/display-override.cfg'" "$engine/ps5/stage.sh"
+# The display override file and reader are retired; display settings live in
+# fallout2.cfg ([screen] seeded on startup), leaving 14 staged ZIP members.
+for retired in ps5/display-override.cfg src/platform/ps5/display_override.cc \
+               src/platform/ps5/display_override.h ps5/test-display-override.sh \
+               ps5/tests/display_override_test.cc; do
+    test ! -e "$engine/$retired" || { echo "retired file still exists: $retired" >&2; exit 1; }
+done
+if grep -rnq --exclude-dir=.git 'display-override' "$engine"; then
+    echo 'stale display-override reference in applied engine tree' >&2
+    exit 1
+fi
+grep -Fq 'assert len(paths) == 14' "$engine/ps5/stage.sh"
+if grep -Fq 'display-override.cfg' "$engine/ps5/stage.sh"; then
+    echo 'stale display-override.cfg in ps5/stage.sh' >&2
+    exit 1
+fi
 
 # The staged title also ships the commented control override; test-controller
 # loads it and proves it parses cleanly to the shipped bindings.
