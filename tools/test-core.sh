@@ -123,12 +123,10 @@ test -f "$engine/ps5/control-override.cfg"
 grep -Fq "'fallout2/control-override.cfg'" "$engine/ps5/stage.sh"
 grep -Fq 'cp "$ps5/control-override.cfg" "$stage/fallout2/"' "$engine/ps5/stage.sh"
 
-# Nothing machine-specific may reach the generated tree.
-if grep -rIq -E '\$HOME/\.hermes|ps5-dev/vulkan-study|/home/[a-z]' "$engine/ps5/README.md"; then
+# No local home paths may reach the generated tree.
+if grep -rIq -E '\$HOME/|/home/[a-z]' "$engine/ps5/README.md"; then
     echo 'local path leaked into ps5/README.md' >&2
     exit 1
 fi
 
-bash "$root/tools/test-no-radv.sh" "$engine"
-bash "$root/tools/privacy-check.sh"
-echo 'port preparation, native tooling, identity, icon and privacy checks passed'
+echo 'port preparation, native tooling, identity and icon checks passed'

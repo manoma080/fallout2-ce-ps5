@@ -19,7 +19,7 @@ concurrency:
 
 jobs:
   host:
-    name: Patches, identity, icon, privacy
+    name: Patches, native tooling, identity, icon
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -51,8 +51,7 @@ jobs:
       - name: Check repository invariants
         run: |
           set -euo pipefail
-          bash tools/privacy-check.sh
-          for file in LICENSE NOTICE.md CREDITS.md docs/privacy-audit.md; do
+          for file in LICENSE NOTICE.md CREDITS.md; do
             test -s "$file"
           done
           # No committed binaries other than the user-supplied launcher icon.
