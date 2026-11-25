@@ -36,6 +36,7 @@ patches=(
     0016-control-override.patch
     0017-l3-end-turn-touchpad-map.patch
     0018-data-elevation-and-migration.patch
+    0019-self-contained-native-tooling.patch
     0100-launcher-icon.patch
 )
 for name in "${patches[@]}"; do

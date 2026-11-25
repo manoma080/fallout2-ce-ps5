@@ -4,14 +4,16 @@ name: Build title ZIP (self-hosted, personal use only — do not redistribute)
 #
 # WHY SELF-HOSTED: the cross-build needs the prepared image
 # `ps5-ce-build:fc44-link` (Fedora 44 + Clang/LLVM 22 + the pinned payload
-# SDK + the OpenRCT2-derived runtime) plus prepared PS5_Vulkan (CRT, host
-# converter, libc.prx) and PS5_VulkanTemplate (payload SDK) checkouts. No
-# Vulkan driver is used. The image is not published in this repository, but you
-# repository, but you can host your own copy and point the workflow at it with
+# SDK + the OpenRCT2-derived runtime) plus the prepared pinned
+# `ps5-payload-sdk` directory (`611893fc25ef3e138f5bc2c90d829d8b58174cd2`).
+# The minimal non-Vulkan native tooling (CRT, host converter, libc.prx
+# generator) is vendored under `ps5/native/`. No Vulkan driver or external
+# driver checkout is used. The image is not published in this repository, but
+# you can host your own copy and point the workflow at it with
 # `toolchain_image_url` — the job downloads it, verifies the SHA-256 and
 # `docker load`s it. GitHub-hosted runners still cannot run this job (no
-# PS5_Vulkan tooling inputs, no reusable 15 GB workspace), so it stays manual
-# and self-hosted.
+# prepared payload SDK checkout, no reusable 15 GB workspace), so it stays
+# manual and self-hosted.
 #
 # LICENSING: the resulting package combines Sustainable Use License 1.0 engine
 # code with GPL-3.0 runtime code. It may be built and used for personal,
@@ -35,12 +37,12 @@ on:
           that input is set.
         required: false
         default: ""
-      ps5_native_tooling_root:
+      ps5_payload_sdk_dir:
         description: >-
-          PS5_Vulkan (CRT, host converter, libc.prx) and PS5_VulkanTemplate
-          (payload SDK) checkouts — no Vulkan driver is used
+          Prepared pinned ps5-payload-sdk directory (v0.42-derived fork at
+          611893fc25ef3e138f5bc2c90d829d8b58174cd2)
         required: true
-        default: /opt/ps5-dev/native-tooling
+        default: /opt/ps5-payload-sdk
       artifact_retention_days:
         description: Artifact retention in days (keep it short)
         required: false
@@ -56,9 +58,11 @@ concurrency:
 env:
   ENGINE_PIN: df05015d97fed0b2c00ae7d3b13d0cd8711490a7
   BLOCK_IMAGE: ps5-ce-build:fc44-link
+  SDK_PIN: 611893fc25ef3e138f5bc2c90d829d8b58174cd2
   SDL_PIN: ee4c47dc0d617b3bc8f35108f9956baf228a1322
   SDL_SHA256: 869cf9d26ae7ff9f73c05762f0a5cc988655d90bd7ce9167c4d4e0d76634dd31
   ZLIB_TAG: v1.3.1
+  LIBC_SHA256: e6ff45d16adf687855cc3b33b0c8a4132b6504360b221e0a34c7e99fb3ba0036
 
 jobs:
   build:
@@ -119,22 +123,21 @@ jobs:
               sha256sum ps5-ce-build-fc44-link.tar.gz
           Host that file somewhere publicly readable (a release asset on your own
           repository, object storage, any static host) and pass both values.
-          The image carries Fedora 44, Clang/LLVM 22 and the pinned PS5 payload
-          SDK. Nothing was built or uploaded.
+          The image carries Fedora 44 and Clang/LLVM 22. Nothing was built or uploaded.
           EOF
             exit 1
           fi
 
-      - name: Check the pinned build inputs
+      - name: Check the pinned payload SDK input
         run: |
           set -euo pipefail
-          tooling="${{ inputs.ps5_native_tooling_root }}"
-          test -d "$tooling/PS5_Vulkan" || {
-            echo "PS5_Vulkan checkout missing under $tooling" >&2
+          sdk_dir="${{ inputs.ps5_payload_sdk_dir }}"
+          test -f "$sdk_dir/.ps5-sdk-revision" || {
+            echo "ps5-payload-sdk missing or unpinned under $sdk_dir" >&2
             exit 1
           }
-          test -d "$tooling/PS5_VulkanTemplate" || {
-            echo "PS5_VulkanTemplate checkout missing under $tooling" >&2
+          test "$(<"$sdk_dir/.ps5-sdk-revision")" = "$SDK_PIN" || {
+            echo "ps5-payload-sdk revision mismatch under $sdk_dir" >&2
             exit 1
           }
 
@@ -155,14 +158,10 @@ jobs:
         run: |
           set -euo pipefail
           p="$ENGINE/ps5"
-          tooling="${{ inputs.ps5_native_tooling_root }}"
-          n="$p/.deps/native-app"
+          sdk_dir="${{ inputs.ps5_payload_sdk_dir }}"
           s="$p/.deps/src"
-          mkdir -p "$n/.deps/native" "$n/build/host" "$s" "$p/build/host-bin"
-          cp -a "$tooling/PS5_Vulkan"/{LICENSE,tooling,runtime} "$n/"
-          cp -a "$tooling/PS5_Vulkan/build/host/ps5-native-tool" "$n/build/host/"
-          cp -a "$tooling/PS5_VulkanTemplate/.deps/native/ps5-payload-sdk" \
-            "$n/.deps/native/"
+          mkdir -p "$p/.deps" "$s" "$p/build/host-bin"
+          cp -a "$sdk_dir" "$p/.deps/ps5-payload-sdk"
           curl -fLSs -o "$s/SDL.tar.gz" \
             "https://codeload.github.com/ps5-payload-dev/SDL/tar.gz/$SDL_PIN"
           printf '%s  %s\n' "$SDL_SHA256" "$s/SDL.tar.gz" | sha256sum -c
@@ -197,26 +196,39 @@ jobs:
           test -s "$zip"
           (cd "$RUNNER_TEMP/dist" && sha256sum -c PPSA99742.zip.sha256)
           python3 - <<'PY'
-          import hashlib, struct
+          import hashlib, json, os, struct, zipfile
 
           data = open("ps5/sce_sys/icon0.png", "rb").read()
           assert data[:16] == b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"
           assert struct.unpack_from(">II", data, 16) == (512, 512)
           assert data[24:26] == b"\x08\x02", "expected 8-bit RGB"
-          digest = hashlib.sha256(data).hexdigest()
-          assert digest == "7a6720c5ad6f08a641b9fd996682e438d59b15d73e8e0b7e9a8b9b262956edf4", digest
-          PY
-          python3 - <<'PY'
-          import json, zipfile
-          z = zipfile.ZipFile(__import__("os").environ["RUNNER_TEMP"] + "/dist/PPSA99742.zip")
+          assert hashlib.sha256(data).hexdigest() == \
+              "7a6720c5ad6f08a641b9fd996682e438d59b15d73e8e0b7e9a8b9b262956edf4"
+
+          z = zipfile.ZipFile(os.environ["RUNNER_TEMP"] + "/dist/PPSA99742.zip")
+          expected_members = {
+              "PPSA99742/eboot.bin",
+              "PPSA99742/sce_module/libc.prx",
+              "PPSA99742/sce_sys/param.json",
+              "PPSA99742/sce_sys/icon0.png",
+              "PPSA99742/fallout2/display-override.cfg",
+              "PPSA99742/fallout2/control-override.cfg",
+              "PPSA99742/licenses/Fallout2-CE.txt",
+              "PPSA99742/licenses/OpenRCT2-PS5.txt",
+              "PPSA99742/licenses/ps5-native-tooling.txt",
+              "PPSA99742/licenses/SDL2.txt",
+              "PPSA99742/licenses/zlib.txt",
+              "PPSA99742/licenses/fpattern.txt",
+              "PPSA99742/licenses/lodepng.txt",
+              "PPSA99742/licenses/stb_vorbis.txt",
+              "PPSA99742/licenses/NOTICES.md",
+          }
           names = set(z.namelist())
-          assert "PPSA99742/eboot.bin" in names
-          assert "PPSA99742/sce_sys/param.json" in names
-          assert "PPSA99742/sce_sys/icon0.png" in names
-          assert not any(n.lower().endswith((".dat", ".cfg", ".exe", ".dll")) for n in names), names
-          import hashlib
-          icon = z.read("PPSA99742/sce_sys/icon0.png")
-          assert hashlib.sha256(icon).hexdigest() == \
+          assert len(z.namelist()) == 15 and names == expected_members, names
+          assert not any(n.lower().endswith((".dat", ".exe", ".dll")) for n in names), names
+          assert hashlib.sha256(z.read("PPSA99742/sce_module/libc.prx")).hexdigest() == \
+              os.environ["LIBC_SHA256"]
+          assert hashlib.sha256(z.read("PPSA99742/sce_sys/icon0.png")).hexdigest() == \
               "7a6720c5ad6f08a641b9fd996682e438d59b15d73e8e0b7e9a8b9b262956edf4"
           param = json.loads(z.read("PPSA99742/sce_sys/param.json"))
           assert param["localizedParameters"]["en-US"]["titleName"] == "Fallout 2 CE (PS5)"

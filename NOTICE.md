@@ -15,7 +15,7 @@ this repository can make by adding a licence file.
 | Launcher icon `ps5/sce_sys/icon0.png` (patch `0100`) | **User-supplied generated artwork** — not covered by the GPL-3.0 grant above and not third-party artwork; see [Launcher icon](#launcher-icon). |
 | Fallout 2 Community Edition engine (`alexbatalov/fallout2-ce@df05015`) | **Sustainable Use License 1.0** — [LICENSE.md at the pin](https://github.com/alexbatalov/fallout2-ce/blob/df05015d97fed0b2c00ae7d3b13d0cd8711490a7/LICENSE.md) |
 | Native PS5 runtime adapted from `lowbit/ps5-openrct2@e2d9a82` | **GPL-3.0** — [LICENSE at the pin](https://github.com/lowbit/ps5-openrct2/blob/e2d9a826846f8c706360df794d5ccc850a1c1ef0/LICENSE) |
-| CRT, host converter and `libc.prx` from `mihawk-99/PS5_Vulkan@7f492b4` | **GPL-3.0** — [LICENSE at the pin](https://github.com/mihawk-99/PS5_Vulkan/blob/7f492b4c6f67a4e8c8c67a4272cfeef22abea9cc/LICENSE) |
+| Vendored native tooling in `ps5/native/` (CRT, `ps5-native-tool` sources, clean-room `libc.prx` generator) pinned from `mihawk-99/PS5_Vulkan@7f492b4` (originally `blackbearreloaded/ps5-native-app-boilerplate`) | **GPL-3.0-or-later** — [LICENSE at the pin](https://github.com/mihawk-99/PS5_Vulkan/blob/7f492b4c6f67a4e8c8c67a4272cfeef22abea9cc/LICENSE) |
 | `ps5-payload-dev/sdk` | **GPL-3.0** — [LICENSE](https://github.com/ps5-payload-dev/sdk/blob/master/LICENSE) |
 | SDL fork, zlib, LodePNG, fpattern, stb_vorbis, SDL2 | zlib / MIT / public-domain-or-MIT — see [CREDITS.md](CREDITS.md) |
 
@@ -61,7 +61,8 @@ Consequences:
 Any one of these would have to be true first:
 
 1. **A compatible runtime.** Replace the GPL-3.0 pieces the title links — the
-   OpenRCT2-derived native glue, the PS5_Vulkan CRT/host-converter/`libc.prx`,
+   OpenRCT2-derived native glue, the vendored `ps5/native/` CRT/host-converter/`libc.prx`
+   tooling (from `mihawk-99/PS5_Vulkan@7f492b4` / `ps5-native-app-boilerplate`),
    and any GPL-3.0 components of the payload SDK — with permissively licensed
    equivalents, then re-audit the whole link line. The engine's own SUL terms
    would still apply to the binary, so it would be a non-commercial,
