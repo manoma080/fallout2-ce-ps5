@@ -18,13 +18,59 @@ if "$root/tools/apply-port.sh" "$engine"; then
     exit 1
 fi
 
-# The applied tree must be exactly what the repository documents.
-for test in test-startup test-storage test-data-elevation test-controller test-text-dialog \
+# test-startup.sh is an entry-point wrapper around test-storage.sh; verify the
+# wrapper directly and run test-storage once instead of running it twice.
+test -f "$engine/ps5/test-startup.sh"
+grep -Fq 'test-storage.sh' "$engine/ps5/test-startup.sh"
+
+for test in test-storage test-data-elevation test-controller test-text-dialog \
             test-external-input test-display-override test-display-scale; do
     bash "$engine/ps5/$test.sh"
 done
 grep -Fq 'ps5::prepareStorage()' "$engine/src/win32.cc"
 grep -Fq 'ps5InitializeStorage(storage.assetRoot.c_str(), storage.stateRoot.c_str())' "$engine/src/win32.cc"
+
+# Vendored native tooling must exist with GPL-3.0-or-later headers and build
+# the byte-identical clean-room libc.prx on the host without external checkouts.
+native_files=(
+    LICENSE
+    app_crt.cpp
+    app-symbols.map
+    ps5-pie.ld
+    hash.hpp
+    elf_object.hpp
+    elf_object.cpp
+    sce_module_writer.hpp
+    sce_module_writer.cpp
+    self_container.hpp
+    self_container.cpp
+    native_app_builder.cpp
+    libc_builder.cpp
+    build-host-tools.sh
+    rebuild-libc.sh
+    runtime/api-surface.txt
+    runtime/imports.txt
+    runtime/libc.prx.sha256
+)
+for rel in "${native_files[@]}"; do
+    test -f "$engine/ps5/native/$rel" || { echo "missing ps5/native/$rel" >&2; exit 1; }
+    if [[ $rel != LICENSE && $rel != runtime/libc.prx.sha256 ]]; then
+        grep -Fq 'SPDX-License-Identifier: GPL-3.0-or-later' "$engine/ps5/native/$rel" || {
+            echo "missing SPDX header in ps5/native/$rel" >&2
+            exit 1
+        }
+    fi
+done
+libc_sha256=e6ff45d16adf687855cc3b33b0c8a4132b6504360b221e0a34c7e99fb3ba0036
+grep -Fxq "$libc_sha256 *libc.prx" "$engine/ps5/native/runtime/libc.prx.sha256"
+tmp_native=$(mktemp -d)
+trap 'rm -rf -- "$tmp_native"' EXIT
+PS5_NATIVE_BUILD_DIR="$tmp_native" bash "$engine/ps5/native/rebuild-libc.sh"
+test -x "$tmp_native/ps5-native-tool"
+test -x "$tmp_native/libc-builder"
+printf '%s  %s\n' "$libc_sha256" "$tmp_native/libc.prx" | sha256sum --check --strict
+grep -Fq 'libc.prx.sha256' "$engine/ps5/stage.sh"
+grep -Fq 'ps5-native-tooling.txt' "$engine/ps5/stage.sh"
 
 # App identity: neutral name, no "core test" wording anywhere in the staged tree.
 python3 - "$engine/ps5/sce_sys/param.json" <<'PY'
@@ -85,4 +131,4 @@ fi
 
 bash "$root/tools/test-no-radv.sh" "$engine"
 bash "$root/tools/privacy-check.sh"
-echo 'port preparation, identity, icon and privacy checks passed'
+echo 'port preparation, native tooling, identity, icon and privacy checks passed'

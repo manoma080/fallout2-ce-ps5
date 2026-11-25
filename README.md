@@ -51,10 +51,10 @@ hardware. Expect to be the first person to boot it.
 | Requirement | Details |
 | --- | --- |
 | Console | PS5 that can run homebrew titles through a payload/loader. No exploit is included or described here. |
-| Payload SDK | `ps5-payload-dev/sdk` at `611893fc25ef3e138f5bc2c90d829d8b58174cd2` (v0.42-derived). The stock v0.50 SDK is **not** a supported substitute. |
-| Build host | Linux x86-64 with Docker. The reference image is `ps5-ce-build:fc44-link` (Fedora 44, Clang/LLVM 22.1.8, CMake, Ninja, the pinned SDK; no Vulkan driver or RADV required). The image is not published; you must build or obtain an equivalent one with those inputs. |
+| Payload SDK | `ps5-payload-dev/sdk` at `611893fc25ef3e138f5bc2c90d829d8b58174cd2` (v0.42-derived), supplied as a prepared `ps5-payload-sdk` directory. The stock v0.50 SDK is **not** a supported substitute. |
+| Native tooling | Minimal non-Vulkan CRT, host converter (`ps5-native-tool` sources), and clean-room `libc.prx` generator vendored under `ps5/native/` (pinned from `mihawk-99/PS5_Vulkan@7f492b4c`, originally `blackbearreloaded/ps5-native-app-boilerplate`). No external `PS5_Vulkan` checkout is required and no Vulkan driver is built or linked. |
+| Build host | Linux x86-64 with Docker. The reference image is `ps5-ce-build:fc44-link` (Fedora 44, Clang/LLVM 22.1.8, CMake, Ninja; no Vulkan driver or RADV required). The image is not published; you must build or obtain an equivalent one with those inputs. |
 | Host tools | `git`, `curl`, `python3` (3.8+), `docker`, `sha256sum`, ~15 GB free disk. |
-| Cross tooling inputs | `PS5_Vulkan@7f492b4c6f67a4e8c8c67a4272cfeef22abea9cc` (used **only** for the native CRT, host converter `ps5-native-tool`, and `libc.prx` — no Vulkan driver is built or linked) and the prepared `PS5_VulkanTemplate` tree (providing `ps5-payload-sdk`). Both are fetched by you, not vendored here. |
 | Game data | Your own Fallout 2 installation. See the next section. |
 
 Nothing in the build needs a secret, a Sony developer account or network access:
@@ -108,15 +108,17 @@ the pin or that already has local changes, so a failed run leaves you with a
 pristine tree to retry.
 
 Now provision the pinned cross-build inputs. This title uses SDL2 software
-rendering — no Vulkan driver or RADV artifact is part of the build, and RADV
-lives outside this project; `PS5_Vulkan` is used only for the native CRT,
-`ps5-native-tool`, and `libc.prx`. The authoritative, tested recipe is
+rendering — no Vulkan driver or RADV artifact is part of the build, and the
+minimal non-Vulkan native tooling (`app_crt.cpp`, `ps5-native-tool`, and the
+`libc.prx` generator) is vendored under `ps5/native/` and built from source
+during `ps5/build.sh`. You only supply the prepared `ps5-payload-sdk` directory
+and the pinned SDL2 / zlib sources. The authoritative, tested recipe is
 [`../fallout2-ce/ps5/README.md`](../fallout2-ce/ps5/README.md) (added by patch
-0001); in short:
+0001 and updated in 0019); in short:
 
 ```bash
-export PS5_NATIVE_TOOLING_ROOT=/path/to/your/ps5-native-tooling   # PS5_Vulkan (CRT, converter, libc.prx) + PS5_VulkanTemplate (payload SDK)
-# ps5/README.md copies the SDK, native tool and libc.prx into ps5/.deps/,
+export PS5_PAYLOAD_SDK=/path/to/your/ps5-payload-sdk
+# ps5/README.md copies the SDK into ps5/.deps/ps5-payload-sdk,
 # downloads and patches SDL, clones zlib, then runs the container:
 docker run --rm --network none -u "$(id -u):$(id -g)" \
   -v "$PWD:/work/engine:Z" -w /work/engine \
@@ -133,8 +135,8 @@ Pinned inputs the build verifies before it links:
 | payload SDK | `611893fc25ef3e138f5bc2c90d829d8b58174cd2` | `ps5/build.sh` reads `.ps5-sdk-revision` |
 | SDL fork | `ee4c47dc0d617b3bc8f35108f9956baf228a1322` | tarball SHA-256 `869cf9d2…34dd31` |
 | zlib | `v1.3.1` (`51b7f2ab…f9daf`) | `ps5/build.sh` |
-| native tool | SHA-256 `c6ff2cfa5e9360ebd55bcf58681f026b0cd786d563c13604ebfd47f5ff593663` | `ps5/stage.sh` |
-| `libc.prx` | SHA-256 `e6ff45d16adf687855cc3b33b0c8a4132b6504360b221e0a34c7e99fb3ba0036` | `ps5/stage.sh` |
+| native tooling | vendored in `ps5/native/` (`mihawk-99/PS5_Vulkan@7f492b4c`) | compiled by `ps5/build.sh` |
+| `libc.prx` | SHA-256 `e6ff45d16adf687855cc3b33b0c8a4132b6504360b221e0a34c7e99fb3ba0036` | `rebuild-libc.sh`, `ps5/stage.sh` |
 | build image | `ps5-ce-build:fc44-link`, ID `sha256:6b8bf9d8…15f374` | documented, not enforced |
 
 ### Getting the cross-build image
@@ -169,12 +171,14 @@ bash tools/test-core.sh /path/to/another-pristine-engine-checkout
 ```
 
 `tools/test-core.sh` applies the whole series twice (once to prove a dirty tree
-is rejected), then runs `test-startup`, `test-storage`, `test-data-elevation`,
-`test-controller`, `test-text-dialog`, `test-external-input`,
-`test-display-override` and `test-display-scale`, checks the app identity, the
-launcher icon bytes and its pinned SHA-256, the shipped `display-override.cfg`
-and `control-override.cfg`, runs `tools/test-no-radv.sh` (verifying no RADV or
-Vulkan-driver references exist in the build inputs or workflow), and checks the
+is rejected), checks `test-startup.sh`, runs `test-storage`,
+`test-data-elevation`, `test-controller`, `test-text-dialog`,
+`test-external-input`, `test-display-override` and `test-display-scale`, builds
+the vendored `ps5/native/` tools and verifies `libc.prx` reproduces its pinned
+SHA-256, checks the app identity, the launcher icon bytes and its pinned
+SHA-256, the shipped `display-override.cfg` and `control-override.cfg`, runs
+`tools/test-no-radv.sh` (verifying no RADV, Vulkan-driver, or external
+`PS5_Vulkan` references exist in the build inputs or workflow), and checks the
 privacy rules.
 `ps5/test-keyboard-link.sh` needs the cross-linked PIE, so it runs after
 `ps5/build.sh` in the pinned image.
@@ -428,12 +432,11 @@ artifact named `…PERSONAL-USE-ONLY-DO-NOT-REDISTRIBUTE` for the person who
 triggered it. The workflow has a prominent step summary saying the same thing,
 and it never creates a GitHub Release or attaches a binary to one.
 
-GitHub-hosted runners cannot run this job, because it also needs prepared
-`PS5_Vulkan` (CRT, host converter, `libc.prx`) and `PS5_VulkanTemplate`
-(payload SDK) checkouts and a large pinned workspace. The
-image itself no longer has to be preinstalled: host your own `docker save`
-archive publicly (see [Getting the cross-build image](#getting-the-cross-build-image))
-and pass its URL plus SHA-256 to the workflow, which downloads and loads it.
+GitHub-hosted runners cannot run this job, because it still needs the prepared
+pinned `ps5-payload-sdk` directory and a large workspace. The image itself no
+longer has to be preinstalled: host your own `docker save` archive publicly
+(see [Getting the cross-build image](#getting-the-cross-build-image)) and pass
+its URL plus SHA-256 to the workflow, which downloads and loads it.
 
 ## Troubleshooting
 
@@ -501,47 +504,15 @@ before it. `tools/apply-port.sh` applies exactly this list.
 | `0016-control-override.patch` | Runtime `control-override.cfg` (`[controls]`, `button = action`): every pad binding becomes data, defaults keep the old behaviour, unknown lines are skipped, ship a commented default. |
 | `0017-l3-end-turn-touchpad-map.patch` | Default layout follows the pad: touchpad click = map (Tab), L3 click = Space (end turn), a new `l3` button in the override table, and Circle closes the inventory as well as the other screens. |
 | `0018-data-elevation-and-migration.patch` | Resident Lapy JB Daemon `/data` elevation client, `/data/fallout2` state root with `/download0/fallout2` fallback, post-elevation app-dir rediscovery, one-time save/config migration, and host tests. |
+| `0019-self-contained-native-tooling.patch` | Vendors minimal non-Vulkan native tooling (`app_crt.cpp`, `ps5-native-tool`, `libc.prx` clean-room generator + manifests) under `ps5/native/`, removes `.deps/native-app` / `PS5_Vulkan` build dependencies, and trims repeated configure/runtime/link overhead. |
 | `0100-launcher-icon.patch` | Replaces the placeholder icon with the user-supplied AI-generated launcher artwork, a 512×512 RGB PNG pinned by SHA-256. |
 
 New slices take the next free `00NN` and must apply after the ones they build
 on; `0100` stays last because it only replaces launcher artwork.
 
-Reproducibility, verified on 2026-11-24 by applying the series to a fresh
-checkout of `df05015` and hashing the result with `git write-tree`:
-
-| After | Tree |
-| --- | --- |
-| `0004` | `2fd55dbfc3f4f9b4f4a7a21ad1ed2c7eae083b7e` |
-| `0005` | `5f178edc69574e8e60a5539c83cc476165fab3c9` |
-| `0006` | `37ed595f38e1799770ac090d2758c01525de7e46` |
-| `0007` | `9e89e1586541e5d11ae33f334d9406f6c2b2d8a0` |
-| `0008` | `b374ecab4744445a9ac791141494d75671b117fa` |
-| `0009` | `0137c23d5617772ac02bf5462c73c01cf290125f` |
-| `0010` | `f5138d5af53cc12cb50e94567e06806c743fe605` |
-| `0011` | `201c004a539c982659ff9e1f9de381e56dfacf85` |
-| `0012` | `6968fba3bad680cc40d7c87d2c9bb141b3361635` |
-| `0013` | `3095fd95db8161cbeb062b815fd85854856a2e59` |
-| `0014` | `94e50397e8334623462a66803b20fda1159ce018` |
-| `0015` | `58813cffae7d314c82ee3e31b951e4e76a593951` |
-| `0016` | `0194c9fe674e09c5f1a5ebb5fbc2fda4f5ed5e35` |
-| `0017` | `492d5e54f8a51c49e0ade3e10b236fe481c4dc99` |
-| `0018` | `dfa3752687217ba4fe58e4eb605ec2889611455b` |
-| `0100` (whole series) | `628f9ec80944e4daf690276dc209315c9f87481a` |
-
-The console build's source tree was `fc0190810325210055e62b7799320622d299b352`,
-taken before the `0015`/`0016`/`0017` control slices and the `0100` artwork now
-at the end of the series. For everything that build contained, the replay
-differs only in
-`ps5/README.md`, `ps5/NOTICES.md` and `ps5/sce_sys/param.json` — the
-documentation and app-identity update made after it. Every other source, test,
-script and packaging file is byte-identical. The three files are kept as-is
-because reverting them would restore a private build-host path that
-`tools/privacy-check.sh` (and CI) rejects.
-
-The currently installed build was made from the tree this series replays to:
-`0017` plus `0100` is `449999f9a2722ddd76c27aa5cf350ddddae7d1db`, and the
-controller edits in `0017` (touchpad = map, L3 = end turn, Circle closes the
-inventory) were built, tested and deployed from it before being exported here.
+Reproducibility, verified on 2026-11-25 by applying the full series (`0001`–`0019`
+plus `0100`) to a fresh checkout of `df05015` and hashing the result with
+`git write-tree`: `58462361d37b36e3245f88e45abe2d1971300c83`.
 
 Design notes:
 
