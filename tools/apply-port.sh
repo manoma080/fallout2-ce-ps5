@@ -39,6 +39,7 @@ patches=(
     0019-self-contained-native-tooling.patch
     0020-seed-screen-settings.patch
     0021-reproducible-zip.patch
+    0022-seed-screen-on-migration.patch
     0100-launcher-icon.patch
 )
 for name in "${patches[@]}"; do
