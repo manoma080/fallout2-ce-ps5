@@ -3,13 +3,15 @@ name: Build title ZIP (self-hosted, personal use only — do not redistribute)
 # Manual, self-hosted build of the PS5 title package.
 #
 # WHY SELF-HOSTED: the cross-build needs the prepared image
-# `ps5-radv-build:fc44-link` (Fedora 44 + Clang/LLVM 22 + the pinned payload
-# SDK + the OpenRCT2-derived runtime) plus prepared PS5_Vulkan checkouts and
-# libc.prx. The image is not published in this repository, but you can host your
-# own copy and point the workflow at it with `toolchain_image_url` — the job
-# downloads it, verifies the SHA-256 and `docker load`s it. GitHub-hosted
-# runners still cannot run this job (no PS5_Vulkan inputs, no reusable 15 GB
-# workspace), so it stays manual and self-hosted.
+# `ps5-ce-build:fc44-link` (Fedora 44 + Clang/LLVM 22 + the pinned payload
+# SDK + the OpenRCT2-derived runtime) plus prepared PS5_Vulkan (CRT, host
+# converter, libc.prx) and PS5_VulkanTemplate (payload SDK) checkouts. No
+# Vulkan driver is used. The image is not published in this repository, but you
+# repository, but you can host your own copy and point the workflow at it with
+# `toolchain_image_url` — the job downloads it, verifies the SHA-256 and
+# `docker load`s it. GitHub-hosted runners still cannot run this job (no
+# PS5_Vulkan tooling inputs, no reusable 15 GB workspace), so it stays manual
+# and self-hosted.
 #
 # LICENSING: the resulting package combines Sustainable Use License 1.0 engine
 # code with GPL-3.0 runtime code. It may be built and used for personal,
@@ -33,12 +35,12 @@ on:
           that input is set.
         required: false
         default: ""
-      ps5_vulkan_study_root:
+      ps5_native_tooling_root:
         description: >-
-          Directory on the runner containing prepared PS5_Vulkan and
-          PS5_VulkanTemplate checkouts (see ps5/README.md after applying patches)
+          PS5_Vulkan (CRT, host converter, libc.prx) and PS5_VulkanTemplate
+          (payload SDK) checkouts — no Vulkan driver is used
         required: true
-        default: /opt/ps5-dev/vulkan-study
+        default: /opt/ps5-dev/native-tooling
       artifact_retention_days:
         description: Artifact retention in days (keep it short)
         required: false
@@ -53,7 +55,7 @@ concurrency:
 
 env:
   ENGINE_PIN: df05015d97fed0b2c00ae7d3b13d0cd8711490a7
-  BLOCK_IMAGE: ps5-radv-build:fc44-link
+  BLOCK_IMAGE: ps5-ce-build:fc44-link
   SDL_PIN: ee4c47dc0d617b3bc8f35108f9956baf228a1322
   SDL_SHA256: 869cf9d26ae7ff9f73c05762f0a5cc988655d90bd7ce9167c4d4e0d76634dd31
   ZLIB_TAG: v1.3.1
@@ -113,8 +115,8 @@ jobs:
             * pre-load the image on this runner.
 
           To produce the archive on a machine that already has the image:
-              docker save $BLOCK_IMAGE | gzip -1 > ps5-radv-build-fc44-link.tar.gz
-              sha256sum ps5-radv-build-fc44-link.tar.gz
+              docker save $BLOCK_IMAGE | gzip -1 > ps5-ce-build-fc44-link.tar.gz
+              sha256sum ps5-ce-build-fc44-link.tar.gz
           Host that file somewhere publicly readable (a release asset on your own
           repository, object storage, any static host) and pass both values.
           The image carries Fedora 44, Clang/LLVM 22 and the pinned PS5 payload
@@ -126,13 +128,13 @@ jobs:
       - name: Check the pinned build inputs
         run: |
           set -euo pipefail
-          study="${{ inputs.ps5_vulkan_study_root }}"
-          test -d "$study/PS5_Vulkan" || {
-            echo "PS5_Vulkan checkout missing under $study" >&2
+          tooling="${{ inputs.ps5_native_tooling_root }}"
+          test -d "$tooling/PS5_Vulkan" || {
+            echo "PS5_Vulkan checkout missing under $tooling" >&2
             exit 1
           }
-          test -d "$study/PS5_VulkanTemplate" || {
-            echo "PS5_VulkanTemplate checkout missing under $study" >&2
+          test -d "$tooling/PS5_VulkanTemplate" || {
+            echo "PS5_VulkanTemplate checkout missing under $tooling" >&2
             exit 1
           }
 
@@ -153,13 +155,13 @@ jobs:
         run: |
           set -euo pipefail
           p="$ENGINE/ps5"
-          study="${{ inputs.ps5_vulkan_study_root }}"
+          tooling="${{ inputs.ps5_native_tooling_root }}"
           n="$p/.deps/native-app"
           s="$p/.deps/src"
           mkdir -p "$n/.deps/native" "$n/build/host" "$s" "$p/build/host-bin"
-          cp -a "$study/PS5_Vulkan"/{LICENSE,tooling,runtime} "$n/"
-          cp -a "$study/PS5_Vulkan/build/host/ps5-native-tool" "$n/build/host/"
-          cp -a "$study/PS5_VulkanTemplate/.deps/native/ps5-payload-sdk" \
+          cp -a "$tooling/PS5_Vulkan"/{LICENSE,tooling,runtime} "$n/"
+          cp -a "$tooling/PS5_Vulkan/build/host/ps5-native-tool" "$n/build/host/"
+          cp -a "$tooling/PS5_VulkanTemplate/.deps/native/ps5-payload-sdk" \
             "$n/.deps/native/"
           curl -fLSs -o "$s/SDL.tar.gz" \
             "https://codeload.github.com/ps5-payload-dev/SDL/tar.gz/$SDL_PIN"

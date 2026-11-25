@@ -32,7 +32,8 @@ copy of Fallout 2 for the data files, and you build the title yourself.
 ## What this is
 
 The port keeps the engine's software renderer and presents it through SDL2's
-PS5 video backend and VideoOut: no GPU API, no shader pipeline, no emulation
+PS5 video backend and VideoOut: no GPU API, no shader pipeline, no Vulkan
+driver or RADV artifact (RADV lives outside this project), and no emulation
 layer. Game logic, file formats, scripts and saves are the stock Community
 Edition code; the patches add a PS5 platform layer, a controller-to-mouse input
 adapter and package staging.
@@ -51,9 +52,9 @@ hardware. Expect to be the first person to boot it.
 | --- | --- |
 | Console | PS5 that can run homebrew titles through a payload/loader. No exploit is included or described here. |
 | Payload SDK | `ps5-payload-dev/sdk` at `611893fc25ef3e138f5bc2c90d829d8b58174cd2` (v0.42-derived). The stock v0.50 SDK is **not** a supported substitute. |
-| Build host | Linux x86-64 with Docker. The reference image is `ps5-radv-build:fc44-link` (Fedora 44, Clang/LLVM 22.1.8, CMake, Ninja, the pinned SDK). The image is not published; you must build or obtain an equivalent one with those inputs. |
+| Build host | Linux x86-64 with Docker. The reference image is `ps5-ce-build:fc44-link` (Fedora 44, Clang/LLVM 22.1.8, CMake, Ninja, the pinned SDK; no Vulkan driver or RADV required). The image is not published; you must build or obtain an equivalent one with those inputs. |
 | Host tools | `git`, `curl`, `python3` (3.8+), `docker`, `sha256sum`, ~15 GB free disk. |
-| Cross tooling inputs | `PS5_Vulkan@7f492b4c6f67a4e8c8c67a4272cfeef22abea9cc` (native CRT, host converter, `libc.prx`) and the prepared `PS5_VulkanTemplate` tree. Both are fetched by you, not vendored here. |
+| Cross tooling inputs | `PS5_Vulkan@7f492b4c6f67a4e8c8c67a4272cfeef22abea9cc` (used **only** for the native CRT, host converter `ps5-native-tool`, and `libc.prx` — no Vulkan driver is built or linked) and the prepared `PS5_VulkanTemplate` tree (providing `ps5-payload-sdk`). Both are fetched by you, not vendored here. |
 | Game data | Your own Fallout 2 installation. See the next section. |
 
 Nothing in the build needs a secret, a Sony developer account or network access:
@@ -106,18 +107,21 @@ and the launcher icon all arrive through them. It refuses a checkout that is not
 the pin or that already has local changes, so a failed run leaves you with a
 pristine tree to retry.
 
-Now provision the pinned cross-build inputs. The authoritative, tested recipe is
+Now provision the pinned cross-build inputs. This title uses SDL2 software
+rendering — no Vulkan driver or RADV artifact is part of the build, and RADV
+lives outside this project; `PS5_Vulkan` is used only for the native CRT,
+`ps5-native-tool`, and `libc.prx`. The authoritative, tested recipe is
 [`../fallout2-ce/ps5/README.md`](../fallout2-ce/ps5/README.md) (added by patch
 0001); in short:
 
 ```bash
-export PS5_VULKAN_STUDY_ROOT=/path/to/your/ps5-vulkan-checkouts   # PS5_Vulkan + PS5_VulkanTemplate
+export PS5_NATIVE_TOOLING_ROOT=/path/to/your/ps5-native-tooling   # PS5_Vulkan (CRT, converter, libc.prx) + PS5_VulkanTemplate (payload SDK)
 # ps5/README.md copies the SDK, native tool and libc.prx into ps5/.deps/,
 # downloads and patches SDL, clones zlib, then runs the container:
 docker run --rm --network none -u "$(id -u):$(id -g)" \
   -v "$PWD:/work/engine:Z" -w /work/engine \
   -e PATH=/work/engine/ps5/build/host-bin:/usr/bin:/usr/sbin \
-  ps5-radv-build:fc44-link bash ps5/build.sh
+  ps5-ce-build:fc44-link bash ps5/build.sh
 bash ps5/stage.sh ../dist
 ```
 
@@ -131,18 +135,20 @@ Pinned inputs the build verifies before it links:
 | zlib | `v1.3.1` (`51b7f2ab…f9daf`) | `ps5/build.sh` |
 | native tool | SHA-256 `c6ff2cfa5e9360ebd55bcf58681f026b0cd786d563c13604ebfd47f5ff593663` | `ps5/stage.sh` |
 | `libc.prx` | SHA-256 `e6ff45d16adf687855cc3b33b0c8a4132b6504360b221e0a34c7e99fb3ba0036` | `ps5/stage.sh` |
-| build image | `ps5-radv-build:fc44-link`, ID `sha256:6b8bf9d8…15f374` | documented, not enforced |
+| build image | `ps5-ce-build:fc44-link`, ID `sha256:6b8bf9d8…15f374` | documented, not enforced |
 
 ### Getting the cross-build image
 
-`ps5-radv-build:fc44-link` is a prepared Fedora 44 image carrying Clang/LLVM 22,
+`ps5-ce-build:fc44-link` is a prepared Fedora 44 image carrying Clang/LLVM 22,
 the pinned PS5 payload SDK and the OpenRCT2-derived runtime. It is not published
-in this repository. On a machine that already has it, archive and host your own
-copy:
+in this repository. The tag is cosmetic — the image content
+(`sha256:6b8bf9d8…15f374`) is unchanged, so an existing local copy can be renamed
+in place with `docker tag <existing-image> ps5-ce-build:fc44-link`. On a machine
+that already has it, archive and host your own copy:
 
 ```bash
-docker save ps5-radv-build:fc44-link | gzip -1 > ps5-radv-build-fc44-link.tar.gz
-sha256sum ps5-radv-build-fc44-link.tar.gz
+docker save ps5-ce-build:fc44-link | gzip -1 > ps5-ce-build-fc44-link.tar.gz
+sha256sum ps5-ce-build-fc44-link.tar.gz
 ```
 
 Put that file somewhere publicly readable — a release asset on your own fork,
@@ -167,7 +173,9 @@ is rejected), then runs `test-startup`, `test-storage`, `test-data-elevation`,
 `test-controller`, `test-text-dialog`, `test-external-input`,
 `test-display-override` and `test-display-scale`, checks the app identity, the
 launcher icon bytes and its pinned SHA-256, the shipped `display-override.cfg`
-and `control-override.cfg` and the privacy rules.
+and `control-override.cfg`, runs `tools/test-no-radv.sh` (verifying no RADV or
+Vulkan-driver references exist in the build inputs or workflow), and checks the
+privacy rules.
 `ps5/test-keyboard-link.sh` needs the cross-linked PIE, so it runs after
 `ps5/build.sh` in the pinned image.
 
@@ -421,7 +429,8 @@ triggered it. The workflow has a prominent step summary saying the same thing,
 and it never creates a GitHub Release or attaches a binary to one.
 
 GitHub-hosted runners cannot run this job, because it also needs prepared
-`PS5_Vulkan` and `PS5_VulkanTemplate` checkouts and a large pinned workspace. The
+`PS5_Vulkan` (CRT, host converter, `libc.prx`) and `PS5_VulkanTemplate`
+(payload SDK) checkouts and a large pinned workspace. The
 image itself no longer has to be preinstalled: host your own `docker save`
 archive publicly (see [Getting the cross-build image](#getting-the-cross-build-image))
 and pass its URL plus SHA-256 to the workflow, which downloads and loads it.

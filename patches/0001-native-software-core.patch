@@ -752,12 +752,12 @@ index 0000000..fdfa86a
 +
 +## Build using the local pinned inputs
 +
-+Run from the engine checkout on Linux. `PS5_VULKAN` and `TEMPLATE` come from `PS5_VULKAN_STUDY_ROOT`, a directory you prepare outside this repository; it must hold pinned `PS5_Vulkan` and `PS5_VulkanTemplate` checkouts, the latter already containing the prepared v0.42-derived fork. The source pins and licenses are in `NOTICES.md`. PS5_Vulkan's native tool and `libc.prx` can be built independently of its demo (`make build/host/ps5-native-tool runtime/libc.prx` in its own scratch checkout); the tested run reused those two verified local outputs. Do not switch to stock v0.50.
++Run from the engine checkout on Linux. This title uses SDL2 software rendering into VideoOut: no Vulkan driver or RADV artifact is part of the build, and RADV lives outside this project. `PS5_VULKAN` and `TEMPLATE` come from `PS5_NATIVE_TOOLING_ROOT`, a directory you prepare outside this repository; it must hold pinned `PS5_Vulkan` (used only for the native CRT, host converter `ps5-native-tool`, and `libc.prx`) and `PS5_VulkanTemplate` (already containing the prepared v0.42-derived `ps5-payload-sdk`) checkouts. The source pins and licenses are in `NOTICES.md`. PS5_Vulkan's native tool and `libc.prx` can be built independently of its demo (`make build/host/ps5-native-tool runtime/libc.prx` in its own scratch checkout); the tested run reused those two verified local outputs. Do not switch to stock v0.50.
 +
 +```bash
-+study="${PS5_VULKAN_STUDY_ROOT:?set PS5_VULKAN_STUDY_ROOT to the directory holding PS5_Vulkan and PS5_VulkanTemplate}"
-+PS5_VULKAN="$study/PS5_Vulkan"
-+TEMPLATE="$study/PS5_VulkanTemplate"
++tooling="${PS5_NATIVE_TOOLING_ROOT:?set PS5_NATIVE_TOOLING_ROOT to the directory holding PS5_Vulkan and PS5_VulkanTemplate}"
++PS5_VULKAN="$tooling/PS5_Vulkan"
++TEMPLATE="$tooling/PS5_VulkanTemplate"
 +p="$PWD/ps5"
 +n="$p/.deps/native-app"
 +s="$p/.deps/src"
@@ -776,7 +776,7 @@ index 0000000..fdfa86a
 +for x in clang clang++ llvm-ar llvm-ranlib; do ln -sfn "/usr/bin/$x" "$p/build/host-bin/$x-18"; done
 +docker run --rm --network none -u "$(id -u):$(id -g)" \
 +  -v "$PWD:/work/engine:Z" -w /work/engine -e PATH=/work/engine/ps5/build/host-bin:/usr/bin:/usr/sbin \
-+  ps5-radv-build:fc44-link bash ps5/build.sh
++  ps5-ce-build:fc44-link bash ps5/build.sh
 +bash ps5/stage.sh /path/to/new/output-directory
 +```
 +
