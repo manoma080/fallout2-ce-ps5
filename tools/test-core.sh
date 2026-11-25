@@ -19,11 +19,12 @@ if "$root/tools/apply-port.sh" "$engine"; then
 fi
 
 # The applied tree must be exactly what the repository documents.
-for test in test-startup test-storage test-controller test-text-dialog \
+for test in test-startup test-storage test-data-elevation test-controller test-text-dialog \
             test-external-input test-display-override test-display-scale; do
     bash "$engine/ps5/$test.sh"
 done
-grep -Fq 'ps5InitializeStorage("/app0/fallout2", "/download0/fallout2")' "$engine/src/win32.cc"
+grep -Fq 'ps5::prepareStorage()' "$engine/src/win32.cc"
+grep -Fq 'ps5InitializeStorage(storage.assetRoot.c_str(), storage.stateRoot.c_str())' "$engine/src/win32.cc"
 
 # App identity: neutral name, no "core test" wording anywhere in the staged tree.
 python3 - "$engine/ps5/sce_sys/param.json" <<'PY'
