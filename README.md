@@ -407,7 +407,9 @@ builds and stages the package, prints its SHA-256, and uploads it for 1 day as
 an artifact named `…PERSONAL-USE-ONLY-DO-NOT-REDISTRIBUTE` for the person who
 triggered it. The workflow has a prominent step summary saying the same thing,
 is restricted to `workflow_dispatch`, and never creates a GitHub Release or
-attaches a binary to one.
+attaches a binary to one. The runner caches apt package archives and index lists
+keyed on `.github/apt-packages.txt`, and a cold or evicted cache simply takes
+longer while producing the same build.
 
 ## Troubleshooting
 

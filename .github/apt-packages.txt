@@ -1,0 +1,18 @@
+# Build dependencies installed by .github/workflows/build-title.yml.
+# One apt package per line; editing this file invalidates the apt cache key.
+build-essential
+cmake
+ninja-build
+git
+curl
+wget
+ca-certificates
+patch
+python3
+zip
+unzip
+pkg-config
+clang-18
+lld-18
+llvm-18
+libclang-rt-18-dev
