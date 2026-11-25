@@ -54,7 +54,7 @@ port reimplements the behaviour instead.
 
 | Tool | Use |
 | --- | --- |
-| Clang/LLVM 22.1.8 (Fedora 44) | Cross compiler in `ps5-radv-build:fc44-link`; LLVM runtime components retain their upstream Apache-2.0-with-LLVM-exception terms. |
+| Clang/LLVM 22.1.8 (Fedora 44) | Cross compiler in `ps5-ce-build:fc44-link`; LLVM runtime components retain their upstream Apache-2.0-with-LLVM-exception terms. |
 | CMake + Ninja | Build system. |
 | Python 3 | Host tests, package validation. |
 | SDL2 (host) | Running the input/storage regressions on Linux with a virtual controller. |
