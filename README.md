@@ -53,12 +53,13 @@ hardware. Expect to be the first person to boot it.
 | Console | PS5 that can run homebrew titles through a payload/loader. No exploit is included or described here. |
 | Payload SDK | `ps5-payload-dev/sdk` at `611893fc25ef3e138f5bc2c90d829d8b58174cd2` (v0.42-derived), supplied as a prepared `ps5-payload-sdk` directory. The stock v0.50 SDK is **not** a supported substitute. |
 | Native tooling | Minimal non-Vulkan CRT, host converter (`ps5-native-tool` sources), and clean-room `libc.prx` generator vendored under `ps5/native/` (pinned from `mihawk-99/PS5_Vulkan@7f492b4c`, originally `blackbearreloaded/ps5-native-app-boilerplate`). No external `PS5_Vulkan` checkout is required and no Vulkan driver is built or linked. |
-| Build host | Linux x86-64 with Docker. The reference image is `ps5-ce-build:fc44-link` (Fedora 44, Clang/LLVM 22.1.8, CMake, Ninja; no Vulkan driver or RADV required). The image is not published; you must build or obtain an equivalent one with those inputs. |
-| Host tools | `git`, `curl`, `python3` (3.8+), `docker`, `sha256sum`, ~15 GB free disk. |
+| Build host | Linux x86-64 (Ubuntu 24.04 with Clang/LLVM 18, `lld-18`, `libclang-rt-18-dev`, CMake, Ninja; or an equivalent Linux container such as `ps5-ce-build:fc44-link`; no Vulkan driver or RADV required). |
+| Host tools | `git`, `curl`, `wget`, `python3` (3.8+), `cmake`, `ninja`, `zip`, `unzip`, `sha256sum`, Clang/LLVM 18, ~10 GB free disk. |
 | Game data | Your own Fallout 2 installation. See the next section. |
 
-Nothing in the build needs a secret, a Sony developer account or network access:
-the reference build runs Docker with `--network none`.
+Nothing in the build needs a secret or a Sony developer account: all external inputs
+are fetched from public upstreams and verified against pinned commit SHAs / SHA-256
+digests before `ps5/build.sh` runs without network access.
 
 ## Game data you must supply
 
@@ -112,67 +113,39 @@ rendering — no Vulkan driver or RADV artifact is part of the build, and the
 minimal non-Vulkan native tooling (`app_crt.cpp`, `ps5-native-tool`, and the
 `libc.prx` generator) is vendored under `ps5/native/` and built from source
 during `ps5/build.sh`. You only supply the prepared `ps5-payload-sdk` directory
-and the pinned SDL2 / zlib sources. The authoritative, tested recipe is
-[`../fallout2-ce/ps5/README.md`](../fallout2-ce/ps5/README.md) (added by patch
-0001 and updated in 0019); in short:
+and the pinned SDL2 / zlib sources. On Ubuntu 24.04 (used by
+`.github/workflows/build-title.yml`), you can assemble the SDK directly from
+its public upstream commit and v0.42 base archive and build directly on the
+host:
 
 ```bash
-export PS5_PAYLOAD_SDK=/path/to/your/ps5-payload-sdk
-# ps5/README.md copies the SDK into ps5/.deps/ps5-payload-sdk,
-# downloads and patches SDL, clones zlib, then runs the container:
-docker run --rm --network none -u "$(id -u):$(id -g)" \
-  -v "$PWD:/work/engine:Z" -w /work/engine \
-  -e PATH=/work/engine/ps5/build/host-bin:/usr/bin:/usr/sbin \
-  ps5-ce-build:fc44-link bash ps5/build.sh
+# Install Ubuntu 24.04 host + LLVM 18 toolchain:
+#   sudo apt-get install -y build-essential cmake ninja-build git curl wget \
+#     ca-certificates patch python3 zip unzip pkg-config \
+#     clang-18 lld-18 llvm-18 libclang-rt-18-dev
+#
+# Provision ps5/.deps/ps5-payload-sdk (from ps5-payload-dev/sdk@611893fc + v0.42),
+# SDL.tar.gz (SHA-256 verified + ps5/patches/sdl/*.patch), and zlib@51b7f2ab,
+# then run directly inside the applied engine checkout:
+bash ps5/build.sh
 bash ps5/stage.sh ../dist
 ```
+
+If you prefer an offline container build with `ps5-ce-build:fc44-link`, see
+[`../fallout2-ce/ps5/README.md`](../fallout2-ce/ps5/README.md) (added by patch
+0001 and updated in 0019).
 
 Pinned inputs the build verifies before it links:
 
 | Input | Pin | Checked by |
 | --- | --- | --- |
 | engine | `df05015d97fed0b2c00ae7d3b13d0cd8711490a7` | `apply-port.sh`, `test-core.sh` |
-| payload SDK | `611893fc25ef3e138f5bc2c90d829d8b58174cd2` | `ps5/build.sh` reads `.ps5-sdk-revision` |
+| payload SDK | `611893fc25ef3e138f5bc2c90d829d8b58174cd2` | `setup-sdk.sh`, `ps5/build.sh` reads `.ps5-sdk-revision` |
 | SDL fork | `ee4c47dc0d617b3bc8f35108f9956baf228a1322` | tarball SHA-256 `869cf9d2…34dd31` |
 | zlib | `v1.3.1` (`51b7f2ab…f9daf`) | `ps5/build.sh` |
 | native tooling | vendored in `ps5/native/` (`mihawk-99/PS5_Vulkan@7f492b4c`) | compiled by `ps5/build.sh` |
 | `libc.prx` | SHA-256 `e6ff45d16adf687855cc3b33b0c8a4132b6504360b221e0a34c7e99fb3ba0036` | `rebuild-libc.sh`, `ps5/stage.sh` |
-| build image | `ps5-ce-build:fc44-link`, ID `sha256:6b8bf9d8…15f374` | `build-title.yml` checks tag presence; ID documented |
-
-### Provisioning the cross-build image
-
-`ps5-ce-build:fc44-link` is a prepared Fedora 44 image carrying Clang/LLVM
-22.1.8, CMake, and Ninja. It is not published in this repository, and the
-**Build title ZIP** workflow assumes the self-hosted runner host is already
-provisioned with it. Because the cross-build runs `docker run --network none`,
-the entire toolchain must already be complete inside the image.
-
-Expected image ID: `sha256:6b8bf9d8a282e58200cf80d0e8474ddfb4debf38204054b9c9de57c63315f374`.
-
-Provision the runner host once before running builds or triggering the workflow:
-
-- **Load an existing archive** (exported on a machine that already has the image
-  with `docker save ps5-ce-build:fc44-link | gzip -1 > ps5-ce-build-fc44-link.tar.gz`),
-  or re-tag a matching local copy:
-
-  ```bash
-  docker load -i ps5-ce-build-fc44-link.tar.gz
-  # Or, if the image is already present under another tag:
-  docker tag <existing-image> ps5-ce-build:fc44-link
-  ```
-
-- **Or build locally** from your Fedora 44 + Clang/LLVM 22 + CMake + Ninja
-  image definition:
-
-  ```bash
-  docker build -t ps5-ce-build:fc44-link <context>
-  ```
-
-Verify that the runner sees the tag and expected image ID:
-
-```bash
-docker image inspect ps5-ce-build:fc44-link
-```
+| CI runner | GitHub-hosted `ubuntu-latest` (Ubuntu 24.04 + LLVM 18) | `.github/workflows/build-title.yml` |
 
 `ps5/stage.sh OUTDIR` writes `OUTDIR/PPSA99742/…`, packs
 `OUTDIR/PPSA99742.zip`, validates the SELF, re-extracts it and compares every
@@ -438,16 +411,13 @@ So the deal is simple:
   issue, a pull request or a chat. Do not share the CI artifact either.
 - If someone asks for a copy, send them this repository and let them build it.
 
-The optional `Build title ZIP` workflow exists for exactly this: a self-hosted
-runner builds the package, prints its SHA-256, and uploads it as a short-lived
-artifact named `…PERSONAL-USE-ONLY-DO-NOT-REDISTRIBUTE` for the person who
+The optional `Build title ZIP` workflow exists for exactly this: a GitHub-hosted
+`ubuntu-latest` runner fetches and verifies the pinned public inputs by SHA,
+builds and stages the package, prints its SHA-256, and uploads it for 1 day as
+an artifact named `…PERSONAL-USE-ONLY-DO-NOT-REDISTRIBUTE` for the person who
 triggered it. The workflow has a prominent step summary saying the same thing,
-and it never creates a GitHub Release or attaches a binary to one.
-
-GitHub-hosted runners cannot run this job, because it requires a self-hosted
-runner pre-provisioned with `ps5-ce-build:fc44-link` (see
-[Provisioning the cross-build image](#provisioning-the-cross-build-image)), the
-prepared pinned `ps5-payload-sdk` directory, and a large workspace.
+is restricted to `workflow_dispatch`, and never creates a GitHub Release or
+attaches a binary to one.
 
 ## Troubleshooting
 

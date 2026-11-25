@@ -2,7 +2,7 @@ name: Port checks (host)
 
 # GitHub-hosted runner: applies the whole patch series to the pinned engine and
 # runs every host regression. No game data, no secrets, no cross toolchain.
-# The title build lives in build-title.yml because it needs a prepared runner.
+# The title build lives in build-title.yml (manual workflow_dispatch on ubuntu-latest).
 
 on:
   push:
