@@ -976,7 +976,7 @@ index 0000000..920dc26
 +  "gameIntent": {"permittedIntents": [{"intentType": "launchActivity"}]},
 +  "localizedParameters": {
 +    "defaultLanguage": "en-US",
-+    "en-US": {"titleName": "Fallout 2 CE (PS5)"}
++    "en-US": {"titleName": "Fallout 2 CE"}
 +  },
 +  "masterVersion": "01.00",
 +  "requiredSystemSoftwareVersion": "0x0000000000000000",
