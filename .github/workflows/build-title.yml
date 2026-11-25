@@ -203,7 +203,7 @@ jobs:
           assert hashlib.sha256(z.read("PPSA99742/sce_sys/icon0.png")).hexdigest() == \
               "7a6720c5ad6f08a641b9fd996682e438d59b15d73e8e0b7e9a8b9b262956edf4"
           param = json.loads(z.read("PPSA99742/sce_sys/param.json"))
-          assert param["localizedParameters"]["en-US"]["titleName"] == "Fallout 2 CE (PS5)"
+          assert param["localizedParameters"]["en-US"]["titleName"] == "Fallout 2 CE"
           PY
           ls -l "$RUNNER_TEMP/dist"
           sha256sum \

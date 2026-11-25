@@ -82,7 +82,7 @@ import sys
 with open(sys.argv[1], encoding="utf-8") as handle:
     param = json.load(handle)
 name = param["localizedParameters"]["en-US"]["titleName"]
-assert name == "Fallout 2 CE (PS5)", name
+assert name == "Fallout 2 CE", name
 assert param["titleId"] == "PPSA99742"
 assert param["contentId"] == "UP9000-PPSA99742_00-FALLOUT2CEPS5000"
 PY

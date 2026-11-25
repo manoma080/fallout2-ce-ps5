@@ -28,7 +28,7 @@ index 0000000..2bffdc0
 --- /dev/null
 +++ b/ps5/control-override.cfg
 @@ -0,0 +1,27 @@
-+# Fallout 2 CE (PS5) control override: read at startup from
++# Fallout 2 CE control override: read at startup from
 +# /app0/fallout2/control-override.cfg, never written back. Uncomment a line to
 +# remap it; unmentioned buttons keep their shipped action. Unknown
 +# buttons/actions are logged and skipped; a malformed file is ignored whole.
