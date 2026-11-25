@@ -152,6 +152,16 @@ Pinned inputs the build verifies before it links:
 byte except the standalone SCE note, then writes `PPSA99742.zip.sha256`.
 Staging refuses to overwrite an existing output.
 
+`PPSA99742.zip` is **byte-reproducible for identical inputs**: `ps5/stage.sh`
+writes each member in sorted order through explicit `ZipInfo` metadata (fixed
+`1980-01-01 00:00:00` timestamp, `0o100644 << 16` Unix permissions,
+`create_system=3`, `ZIP_DEFLATED` level 6, and `flag_bits=0` for the ASCII
+member names) and packs a second time to assert byte-for-byte equality without
+modifying on-disk mtimes of the staged files. This does **not** make the digest
+identical across different build environments: different compilers, linkers, or
+zlib implementations still change `eboot.bin` (or compressed streams), and so
+the ZIP SHA-256.
+
 Host-side regression tests (no console, no cross toolchain):
 
 ```bash
@@ -480,14 +490,15 @@ before it. `tools/apply-port.sh` applies exactly this list.
 | `0018-data-elevation-and-migration.patch` | Resident Lapy JB Daemon `/data` elevation client, `/data/fallout2` state root with `/download0/fallout2` fallback, post-elevation app-dir rediscovery, one-time save/config migration, and host tests. |
 | `0019-self-contained-native-tooling.patch` | Vendors minimal non-Vulkan native tooling (`app_crt.cpp`, `ps5-native-tool`, `libc.prx` clean-room generator + manifests) under `ps5/native/`, removes `.deps/native-app` / `PS5_Vulkan` build dependencies, and trims repeated configure/runtime/link overhead. |
 | `0020-seed-screen-settings.patch` | Retires `display-override.cfg` and its reader; seeds missing `[screen]` keys (`resolution_x=1920`, `resolution_y=1080`, `scale=2`) in `fallout2.cfg` before settings load; updates staging to 14 members and adds host seeding tests. |
+| `0021-reproducible-zip.patch` | Makes `PPSA99742.zip` byte-reproducible for identical inputs using explicit `ZipInfo` metadata, fixed compression settings, and a double-pack byte-equality check in `ps5/stage.sh` without modifying on-disk mtimes. |
 | `0100-launcher-icon.patch` | Replaces the placeholder icon with the user-supplied AI-generated launcher artwork, a 512×512 RGB PNG pinned by SHA-256. |
 
 New slices take the next free `00NN` and must apply after the ones they build
 on; `0100` stays last because it only replaces launcher artwork.
 
-Reproducibility, verified on 2026-11-25 by applying the full series (`0001`–`0020`
+Reproducibility, verified on 2026-11-25 by applying the full series (`0001`–`0021`
 plus `0100`) to a fresh checkout of `df05015` and hashing the result with
-`git write-tree`: `bce442fe5506f0d358ec65c04198e7a059b28738`.
+`git write-tree`: `d8285f140dc02c210b7dec0eb868b9b8d968e925`.
 
 Design notes:
 
