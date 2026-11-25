@@ -127,6 +127,14 @@ if grep -Fq 'display-override.cfg' "$engine/ps5/stage.sh"; then
     echo 'stale display-override.cfg in ps5/stage.sh' >&2
     exit 1
 fi
+grep -Fq 'fixed_date_time = (1980, 1, 1, 0, 0, 0)' "$engine/ps5/stage.sh"
+grep -Fq '0o100644 << 16' "$engine/ps5/stage.sh"
+grep -Fq 'zinfo.flag_bits = 0' "$engine/ps5/stage.sh"
+grep -Fq 'pack_archive(recheck)' "$engine/ps5/stage.sh"
+if grep -Fq 'z.write(' "$engine/ps5/stage.sh"; then
+    echo 'non-deterministic zipfile.write() still in ps5/stage.sh' >&2
+    exit 1
+fi
 
 # The staged title also ships the commented control override; test-controller
 # loads it and proves it parses cleanly to the shipped bindings.

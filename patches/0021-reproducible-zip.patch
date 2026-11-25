@@ -1,0 +1,64 @@
+diff --git a/ps5/stage.sh b/ps5/stage.sh
+index 382085b..e728cb2 100644
+--- a/ps5/stage.sh
++++ b/ps5/stage.sh
+@@ -92,14 +92,56 @@ paths += ['licenses/' + name for name in (
+ assert len(paths) == 14, len(paths)
+ app = root / title
+ assert {str(p.relative_to(app)) for p in app.rglob('*') if p.is_file()} == set(paths)
++ordered = sorted(paths)
++fixed_date_time = (1980, 1, 1, 0, 0, 0)
++fixed_external_attr = 0o100644 << 16
++fixed_create_system = 3  # Unix
++fixed_compress_level = 6  # Standard zlib default compression level
++
++
++def pack_archive(dest):
++    with zipfile.ZipFile(
++        dest, 'w', compression=zipfile.ZIP_DEFLATED, compresslevel=fixed_compress_level
++    ) as z:
++        for path in ordered:
++            arcname = title + '/' + path
++            # All allowlisted member names are pure ASCII, so ZIP flag_bits stays 0
++            # (no UTF-8 EFS bit 0x800 variation).
++            assert arcname.isascii(), f'non-ASCII archive member name: {arcname!r}'
++            zinfo = zipfile.ZipInfo(arcname, date_time=fixed_date_time)
++            zinfo.compress_type = zipfile.ZIP_DEFLATED
++            zinfo.create_system = fixed_create_system
++            zinfo.external_attr = fixed_external_attr
++            zinfo.flag_bits = 0
++            z.writestr(
++                zinfo,
++                (app / path).read_bytes(),
++                compress_type=zipfile.ZIP_DEFLATED,
++                compresslevel=fixed_compress_level,
++            )
++
++
+ archive = root / (title + '.zip')
+-with zipfile.ZipFile(archive, 'w', compression=zipfile.ZIP_DEFLATED) as z:
+-    for path in sorted(paths):
+-        z.write(app / path, title + '/' + path)
++pack_archive(archive)
+ with zipfile.ZipFile(archive) as z:
+     assert len(z.namelist()) == len(paths) and z.testzip() is None
++    assert z.namelist() == [title + '/' + path for path in ordered]
++    for zinfo in z.infolist():
++        assert zinfo.date_time == fixed_date_time
++        assert zinfo.external_attr == fixed_external_attr
++        assert zinfo.create_system == fixed_create_system
++        assert zinfo.compress_type == zipfile.ZIP_DEFLATED
++        assert zinfo.flag_bits == 0
+     for path in paths:
+         assert z.read(title + '/' + path) == (app / path).read_bytes()
++recheck = root / (title + '.recheck.zip')
++try:
++    pack_archive(recheck)
++    assert archive.read_bytes() == recheck.read_bytes(), (
++        'repacked ZIP archive is not byte-identical'
++    )
++finally:
++    recheck.unlink(missing_ok=True)
+ PY
+ mv "$stage" "$work/$title.zip" "$work/self-inspect.txt" "$output/"
+ (cd "$output" && sha256sum "$title.zip" >"$title.zip.sha256" && sha256sum -c "$title.zip.sha256")
