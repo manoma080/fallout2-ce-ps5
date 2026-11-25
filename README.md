@@ -163,11 +163,11 @@ bash tools/test-core.sh /path/to/another-pristine-engine-checkout
 ```
 
 `tools/test-core.sh` applies the whole series twice (once to prove a dirty tree
-is rejected), then runs `test-startup`, `test-storage`, `test-controller`,
-`test-text-dialog`, `test-external-input`, `test-display-override` and
-`test-display-scale`, checks the app identity, the launcher icon bytes and its
-pinned SHA-256, the shipped `display-override.cfg` and `control-override.cfg`
-and the privacy rules.
+is rejected), then runs `test-startup`, `test-storage`, `test-data-elevation`,
+`test-controller`, `test-text-dialog`, `test-external-input`,
+`test-display-override` and `test-display-scale`, checks the app identity, the
+launcher icon bytes and its pinned SHA-256, the shipped `display-override.cfg`
+and `control-override.cfg` and the privacy rules.
 `ps5/test-keyboard-link.sh` needs the cross-linked PIE, so it runs after
 `ps5/build.sh` in the pinned image.
 
@@ -189,18 +189,46 @@ data is ever packaged; `ps5/stage.sh` allowlists exactly those members.
 
 ## Runtime paths and saves
 
+When a **resident Lapy JB Daemon** is running on the console, the title probes
+`/data` and requests filesystem elevation once during single-threaded startup
+in `main()` (before SDL or storage initialization). When granted, writable state
+moves to `/data/fallout2/`, and the title rediscovers its app directory (the
+first of `/app0`, `/system_ex/app/<TITLE_ID>`, `/data/homebrew/<TITLE_ID>`, or
+`/mnt/sandbox/<TITLE_ID>_000/app0` containing `eboot.bin`) because elevation
+removes the `/app0` sandbox root. When the daemon is not running, elevation is
+not granted, or `/data/fallout2` cannot be created as a directory, the title
+keeps working on `/download0/fallout2/` and `/app0/fallout2/`.
+
 | Path | Access | Contents |
 | --- | --- | --- |
-| `/app0/fallout2/` | read | Your `master.dat`, `critter.dat`, optional patches, loose `data/`, music. The staged `display-override.cfg` and `control-override.cfg` are read from here too. |
-| `/download0/fallout2/fallout2.cfg` | read/write | Display and gameplay settings. |
-| `/download0/fallout2/data/SAVEGAME/` | read/write | Save slots. |
-| `/download0/fallout2/data/` (map, automap, proto scratch) | read/write | Engine scratch files. |
-| `/download0/fallout2/mods/` | read/write | Mods managed by the engine. |
+| `<app_dir>/fallout2/` | read | Your `master.dat`, `critter.dat`, optional patches, loose `data/`, music, plus `display-override.cfg` and `control-override.cfg`. Uses `/app0/fallout2/` without elevation, or the rediscovered app folder after elevation. |
+| `/data/fallout2/fallout2.cfg` (fallback `/download0/fallout2/fallout2.cfg`) | read/write | Display and gameplay settings. |
+| `/data/fallout2/data/SAVEGAME/` (fallback `/download0/fallout2/data/SAVEGAME/`) | read/write | Save slots. |
+| `/data/fallout2/data/` (fallback `/download0/fallout2/data/`) | read/write | Engine map, automap, and proto scratch files. |
+| `/data/fallout2/mods/` (fallback `/download0/fallout2/mods/`) | read/write | Mods managed by the engine. |
 
-At startup the title resolves the two base archives and proves that the state
-directory is writable by creating, reading back and deleting marker files. A
-log line `storage ready` means that preflight passed — not that the archives
-parsed. If the writable mount is missing, settings and saves are lost on quit.
+**One-time save migration:** When `/data` access is granted and `/data/fallout2`
+is completely empty (contains no entries at all, neither `.migrated` nor any
+other file or folder), startup copies `fallout2.cfg` and the `SAVEGAME`, `MAPS`,
+and `data` trees recursively from `/download0/fallout2` (or
+`/mnt/sandbox/<TITLE_ID>_000/download0/fallout2` if `/download0/fallout2` does
+not exist). Existing destination files are never overwritten, `.tmp` leftovers
+and `.log` files are skipped, and `/data/fallout2/.migrated` is written only if
+every copy succeeds. Migration never runs when `/data` access was not granted,
+when `.migrated` already exists, or when `/data/fallout2` already contains any
+other entry.
+
+Startup prints a single storage summary line to `stderr` / title output:
+
+```text
+[f2-ps5] storage access=<status> route=<existing|resident|none> app=<app_dir> data=<root> migrated=<n>
+```
+
+At startup the title also resolves the two base archives and proves that the
+state directory is writable by creating, reading back and deleting marker
+files. A log line `storage ready` means that preflight passed — not that the
+archives parsed. If the writable mount is missing, settings and saves are lost
+on quit.
 
 ## Display override
 
@@ -400,11 +428,12 @@ and pass its URL plus SHA-256 to the workflow, which downloads and loads it.
 
 ## Troubleshooting
 
-**Settings or saves revert when I quit.** The title writes to
-`/download0/fallout2/`. If your loader does not provide that writable mount,
-preferences and saves are discarded on exit. Confirm the `storage ready` line
-in the log, and do not run the title from `/data` — that tree is read-only game
-data.
+**Settings or saves revert when I quit.** Without a running resident Lapy JB
+Daemon the title falls back to `/download0/fallout2/` (when elevated it writes
+to `/data/fallout2/`). If your loader does not provide a writable mount,
+preferences and saves are discarded on exit. Check the `[f2-ps5] storage …`
+and `storage ready` lines in the log, and do not run the title from `/data` —
+that tree is read-only game data.
 
 **The game starts but says `master.dat` is missing.** The files are not where
 the title looks. They must be lowercase and inside the title's `fallout2/`
@@ -462,6 +491,7 @@ before it. `tools/apply-port.sh` applies exactly this list.
 | `0015-l2-r2-trigger-shortcuts.patch` | Analog triggers as buttons: L2 = Tab (map), R2 = S (Skilldex), thresholded in `pad.h` and emitted through the existing one-press shortcut path, with host tests. |
 | `0016-control-override.patch` | Runtime `control-override.cfg` (`[controls]`, `button = action`): every pad binding becomes data, defaults keep the old behaviour, unknown lines are skipped, ship a commented default. |
 | `0017-l3-end-turn-touchpad-map.patch` | Default layout follows the pad: touchpad click = map (Tab), L3 click = Space (end turn), a new `l3` button in the override table, and Circle closes the inventory as well as the other screens. |
+| `0018-data-elevation-and-migration.patch` | Resident Lapy JB Daemon `/data` elevation client, `/data/fallout2` state root with `/download0/fallout2` fallback, post-elevation app-dir rediscovery, one-time save/config migration, and host tests. |
 | `0100-launcher-icon.patch` | Replaces the placeholder icon with the user-supplied AI-generated launcher artwork, a 512×512 RGB PNG pinned by SHA-256. |
 
 New slices take the next free `00NN` and must apply after the ones they build
@@ -486,7 +516,8 @@ checkout of `df05015` and hashing the result with `git write-tree`:
 | `0015` | `58813cffae7d314c82ee3e31b951e4e76a593951` |
 | `0016` | `0194c9fe674e09c5f1a5ebb5fbc2fda4f5ed5e35` |
 | `0017` | `492d5e54f8a51c49e0ade3e10b236fe481c4dc99` |
-| `0100` (whole series) | `449999f9a2722ddd76c27aa5cf350ddddae7d1db` |
+| `0018` | `dfa3752687217ba4fe58e4eb605ec2889611455b` |
+| `0100` (whole series) | `628f9ec80944e4daf690276dc209315c9f87481a` |
 
 The console build's source tree was `fc0190810325210055e62b7799320622d299b352`,
 taken before the `0015`/`0016`/`0017` control slices and the `0100` artwork now
