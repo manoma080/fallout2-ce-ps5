@@ -53,27 +53,46 @@ jobs:
         with:
           persist-credentials: false
 
+      # Cache only apt package archives and index lists — never /usr, the
+      # compiler install tree, or .deps. GitHub evicts caches after ~7 days
+      # unused and enforces a repository size cap, so a cache miss must stay
+      # fully correct: this cache is strictly a speedup, never a requirement.
+      - name: Prepare apt cache directories
+        run: |
+          set -euo pipefail
+          sudo mkdir -p /var/cache/apt/archives/partial /var/lib/apt/lists/partial
+          sudo chown -R "$(id -u):$(id -g)" /var/cache/apt/archives /var/lib/apt/lists
+
+      - name: Cache apt archives and index lists
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            /var/cache/apt/archives
+            /var/lib/apt/lists
+          key: apt-deps-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/apt-packages.txt') }}
+
       - name: Install build dependencies
         run: |
           set -euo pipefail
+          sudo mkdir -p /var/cache/apt/archives/partial /var/lib/apt/lists/partial
+          sudo chown _apt:root /var/cache/apt/archives/partial /var/lib/apt/lists/partial
+          sudo chmod 0700 /var/cache/apt/archives/partial /var/lib/apt/lists/partial
+          if [ -d /var/lib/apt/lists/auxfiles ]; then
+            sudo chown -R _apt:root /var/lib/apt/lists/auxfiles
+          fi
           sudo apt-get update
+          mapfile -t apt_packages < <(grep -Ev '^[[:space:]]*(#|$)' .github/apt-packages.txt)
+          test "${#apt_packages[@]}" -gt 0
           sudo apt-get install -y --no-install-recommends \
-            build-essential \
-            cmake \
-            ninja-build \
-            git \
-            curl \
-            wget \
-            ca-certificates \
-            patch \
-            python3 \
-            zip \
-            unzip \
-            pkg-config \
-            clang-18 \
-            lld-18 \
-            llvm-18 \
-            libclang-rt-18-dev
+            -o APT::Keep-Downloaded-Packages=true \
+            "${apt_packages[@]}"
+          sudo rm -rf \
+            /var/cache/apt/archives/lock \
+            /var/cache/apt/archives/partial/* \
+            /var/lib/apt/lists/lock \
+            /var/lib/apt/lists/partial/*
+          sudo chown -R "$(id -u):$(id -g)" /var/cache/apt/archives /var/lib/apt/lists
+          du -sh /var/cache/apt/archives /var/lib/apt/lists
           clang-18 --version
           ld.lld-18 --version
           cmake --version
