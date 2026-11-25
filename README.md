@@ -137,27 +137,42 @@ Pinned inputs the build verifies before it links:
 | zlib | `v1.3.1` (`51b7f2ab…f9daf`) | `ps5/build.sh` |
 | native tooling | vendored in `ps5/native/` (`mihawk-99/PS5_Vulkan@7f492b4c`) | compiled by `ps5/build.sh` |
 | `libc.prx` | SHA-256 `e6ff45d16adf687855cc3b33b0c8a4132b6504360b221e0a34c7e99fb3ba0036` | `rebuild-libc.sh`, `ps5/stage.sh` |
-| build image | `ps5-ce-build:fc44-link`, ID `sha256:6b8bf9d8…15f374` | documented, not enforced |
+| build image | `ps5-ce-build:fc44-link`, ID `sha256:6b8bf9d8…15f374` | `build-title.yml` checks tag presence; ID documented |
 
-### Getting the cross-build image
+### Provisioning the cross-build image
 
-`ps5-ce-build:fc44-link` is a prepared Fedora 44 image carrying Clang/LLVM 22,
-the pinned PS5 payload SDK and the OpenRCT2-derived runtime. It is not published
-in this repository. The tag is cosmetic — the image content
-(`sha256:6b8bf9d8…15f374`) is unchanged, so an existing local copy can be renamed
-in place with `docker tag <existing-image> ps5-ce-build:fc44-link`. On a machine
-that already has it, archive and host your own copy:
+`ps5-ce-build:fc44-link` is a prepared Fedora 44 image carrying Clang/LLVM
+22.1.8, CMake, and Ninja. It is not published in this repository, and the
+**Build title ZIP** workflow assumes the self-hosted runner host is already
+provisioned with it. Because the cross-build runs `docker run --network none`,
+the entire toolchain must already be complete inside the image.
+
+Expected image ID: `sha256:6b8bf9d8a282e58200cf80d0e8474ddfb4debf38204054b9c9de57c63315f374`.
+
+Provision the runner host once before running builds or triggering the workflow:
+
+- **Load an existing archive** (exported on a machine that already has the image
+  with `docker save ps5-ce-build:fc44-link | gzip -1 > ps5-ce-build-fc44-link.tar.gz`),
+  or re-tag a matching local copy:
+
+  ```bash
+  docker load -i ps5-ce-build-fc44-link.tar.gz
+  # Or, if the image is already present under another tag:
+  docker tag <existing-image> ps5-ce-build:fc44-link
+  ```
+
+- **Or build locally** from your Fedora 44 + Clang/LLVM 22 + CMake + Ninja
+  image definition:
+
+  ```bash
+  docker build -t ps5-ce-build:fc44-link <context>
+  ```
+
+Verify that the runner sees the tag and expected image ID:
 
 ```bash
-docker save ps5-ce-build:fc44-link | gzip -1 > ps5-ce-build-fc44-link.tar.gz
-sha256sum ps5-ce-build-fc44-link.tar.gz
+docker image inspect ps5-ce-build:fc44-link
 ```
-
-Put that file somewhere publicly readable — a release asset on your own fork,
-object storage, any static host — then either `docker load -i` it on the build
-machine, or pass its URL and digest to the **Build title ZIP** workflow as
-`toolchain_image_url` / `toolchain_image_sha256`. The workflow downloads,
-verifies and loads it before building, and never uploads the image.
 
 `ps5/stage.sh OUTDIR` writes `OUTDIR/PPSA99742/…`, packs
 `OUTDIR/PPSA99742.zip`, validates the SELF, re-extracts it and compares every
@@ -176,10 +191,7 @@ is rejected), checks `test-startup.sh`, runs `test-storage`,
 `test-external-input`, `test-display-override` and `test-display-scale`, builds
 the vendored `ps5/native/` tools and verifies `libc.prx` reproduces its pinned
 SHA-256, checks the app identity, the launcher icon bytes and its pinned
-SHA-256, the shipped `display-override.cfg` and `control-override.cfg`, runs
-`tools/test-no-radv.sh` (verifying no RADV, Vulkan-driver, or external
-`PS5_Vulkan` references exist in the build inputs or workflow), and checks the
-privacy rules.
+SHA-256, and checks the shipped `display-override.cfg` and `control-override.cfg`.
 `ps5/test-keyboard-link.sh` needs the cross-linked PIE, so it runs after
 `ps5/build.sh` in the pinned image.
 
@@ -432,11 +444,10 @@ artifact named `…PERSONAL-USE-ONLY-DO-NOT-REDISTRIBUTE` for the person who
 triggered it. The workflow has a prominent step summary saying the same thing,
 and it never creates a GitHub Release or attaches a binary to one.
 
-GitHub-hosted runners cannot run this job, because it still needs the prepared
-pinned `ps5-payload-sdk` directory and a large workspace. The image itself no
-longer has to be preinstalled: host your own `docker save` archive publicly
-(see [Getting the cross-build image](#getting-the-cross-build-image)) and pass
-its URL plus SHA-256 to the workflow, which downloads and loads it.
+GitHub-hosted runners cannot run this job, because it requires a self-hosted
+runner pre-provisioned with `ps5-ce-build:fc44-link` (see
+[Provisioning the cross-build image](#provisioning-the-cross-build-image)), the
+prepared pinned `ps5-payload-sdk` directory, and a large workspace.
 
 ## Troubleshooting
 
