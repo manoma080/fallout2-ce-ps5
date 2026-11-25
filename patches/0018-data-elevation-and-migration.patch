@@ -1,0 +1,1499 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 724b5a7..c1a63b4 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -473,6 +473,9 @@ if(PS5)
+     set(SDL2_LIBRARIES SDL2::SDL2-static)
+     target_compile_definitions(${EXECUTABLE_NAME} PRIVATE FALLOUT_PS5 SDL_MAIN_HANDLED)
+     target_sources(${EXECUTABLE_NAME} PRIVATE "src/platform/ps5/startup.cc")
++    target_sources(${EXECUTABLE_NAME} PRIVATE "src/platform/ps5/elevation.cc")
++    target_sources(${EXECUTABLE_NAME} PRIVATE "src/platform/ps5/migrate.cc")
++    target_sources(${EXECUTABLE_NAME} PRIVATE "src/platform/ps5/storage.cc")
+     target_sources(${EXECUTABLE_NAME} PRIVATE "src/platform/ps5/controller.cc")
+     target_sources(${EXECUTABLE_NAME} PRIVATE "src/platform/ps5/control_map.cc")
+     target_sources(${EXECUTABLE_NAME} PRIVATE "src/platform/ps5/input_devices.cc")
+diff --git a/ps5/NOTICES.md b/ps5/NOTICES.md
+index 7d98b02..80f213f 100644
+--- a/ps5/NOTICES.md
++++ b/ps5/NOTICES.md
+@@ -10,3 +10,5 @@
+ The linked GPL-3.0 runtime and the engine's noncommercial Sustainable Use License are incompatible: no single binary can satisfy both, so the combined title **must not be published** in any form. Keep it local until a compatible runtime or explicit permission resolves the conflict; the repository's NOTICE.md has the clause-level analysis. No game data or prebuilt binary is distributed with this repository.
+ 
+ The CE text-dialog adapter uses the PS5 IME ABI described in the pinned SDL fork; it does not enable SDL's PS5 keyboard backend.
++
++- `/data` elevation client, storage root rediscovery, and one-time state migration adapted from [BlackBearReloaded/ps5-native-app-boilerplate](https://github.com/BlackBearReloaded/ps5-native-app-boilerplate) / PS5-Lapy-JB-Daemon (`GPL-3.0-or-later`).
+diff --git a/ps5/README.md b/ps5/README.md
+index 6fecbef..5df52d6 100644
+--- a/ps5/README.md
++++ b/ps5/README.md
+@@ -104,7 +104,9 @@ This is a whole-framebuffer scale, not a per-widget UI scale. It is the only kno
+ 
+ ### Storage and first console run
+ 
+-- Read-only inputs: place lowercase `master.dat` and `critter.dat` from your own installed PC copy under the installed title's `fallout2/` folder. The title opens these at `/app0/fallout2/`; the prior FTP-tested install layout exposed the import folder as `/data/homebrew/PPSA99742/fallout2/`. Optional inputs there are `patch000.dat` and contiguous `patchNNN.dat`, loose `data/`, `sound/music/` (or `data/sound/music/`), `ce.dat`, and `f2_res.dat`. Start without mods or existing saves. No executable from the PC installation is needed.
+-- Writable state: `/download0/fallout2/fallout2.cfg`, `/download0/fallout2/data/SAVEGAME/` (plus map, automap and prototype scratch under `data/`). Mods managed by the engine use `/download0/fallout2/mods/`. These are **runtime paths**, not instructions for an FTP-visible destination. No automatic migration of saves, no fallback that writes into game assets, and no permission elevation.
++- Read-only inputs: place lowercase `master.dat` and `critter.dat` from your own installed PC copy under the installed title's `fallout2/` folder (`/data/homebrew/PPSA99742/fallout2/` over FTP). Without elevation the title opens `/app0/fallout2/`; when a resident Lapy JB Daemon grants `/data` access (which hides the `/app0` sandbox root), the title rediscovers its app directory (`<app_dir>/fallout2/`, probing `/app0`, `/system_ex/app/<TITLE_ID>`, `/data/homebrew/<TITLE_ID>`, `/mnt/sandbox/<TITLE_ID>_000/app0` for `eboot.bin`). Optional inputs there are `patch000.dat` and contiguous `patchNNN.dat`, loose `data/`, `sound/music/` (or `data/sound/music/`), `ce.dat`, and `f2_res.dat`. Start without mods or existing saves. No executable from the PC installation is needed.
++- Writable state: when a resident Lapy JB Daemon grants `/data` access at single-threaded startup and `/data/fallout2` can be created, state lives in `/data/fallout2/` (`fallout2.cfg`, `data/SAVEGAME/`, map/automap/proto scratch under `data/`, `mods/`). If `/data` access is unavailable or `/data/fallout2` cannot be created, state falls back to `/download0/fallout2/`.
++- One-time migration: when `/data/fallout2` is granted and completely empty (no `.migrated` marker and no other entries), startup copies `fallout2.cfg` and the `SAVEGAME`, `MAPS`, and `data` trees from `/download0/fallout2` (or `/mnt/sandbox/<TITLE_ID>_000/download0/fallout2`) without overwriting existing files, skipping `.tmp` leftovers and `.log` files, and writes `/data/fallout2/.migrated` only if every copy succeeds. Startup emits one line: `[f2-ps5] storage access=<status> route=<existing|resident|none> app=<app_dir> data=<root> migrated=<n>`.
++- `bash ps5/test-data-elevation.sh` verifies the resident elevation protocol, fallback to `/download0/fallout2`, app-dir rediscovery, one-time migration semantics, and absence of networking/helper code.
+ - Startup opens the exact base archives and tests state writes by creating, reading back, and removing exclusive markers before initializing the game. `storage ready` means preflight passed, not that the archives parsed. On a console, check startup first with missing and then present data, reach the main menu, verify display/audio/controller, start a game, save, quit, relaunch, and reload. Change a preference and verify it also survives restart.
+ - **Local test only:** the pinned engine uses SUL and the borrowed linked runtime is GPL-3.0. The licences are incompatible, so the combined binary must not be published in any form; see the repository NOTICE.md. No source or binary was uploaded.
+diff --git a/ps5/test-data-elevation.sh b/ps5/test-data-elevation.sh
+new file mode 100755
+index 0000000..267eb25
+--- /dev/null
++++ b/ps5/test-data-elevation.sh
+@@ -0,0 +1,36 @@
++#!/usr/bin/env bash
++set -euo pipefail
++cd -- "$(dirname -- "$0")/.."
++tmp=$(mktemp -d)
++cleanup() {
++    chmod -R u+rwX "$tmp" 2>/dev/null || true
++    rm -rf -- "$tmp"
++}
++trap cleanup EXIT
++
++# Guard: no networking/helper code and mandatory attribution in the new elevation/storage files.
++new_files=(
++    src/platform/ps5/elevation.h
++    src/platform/ps5/elevation.cc
++    src/platform/ps5/migrate.h
++    src/platform/ps5/migrate.cc
++    src/platform/ps5/storage.h
++    src/platform/ps5/storage.cc
++)
++for f in "${new_files[@]}"; do
++    grep -Fq 'BlackBearReloaded' "$f" || { echo "missing attribution in $f" >&2; exit 1; }
++    grep -Fq 'SPDX-License-Identifier: GPL-3.0-or-later' "$f" || { echo "missing SPDX in $f" >&2; exit 1; }
++    if grep -Eq 'sceNet|socket\(|lapy\.elf|helper_path|9021' "$f"; then
++        echo "forbidden network/helper code in $f" >&2
++        exit 1
++    fi
++done
++
++"${CXX:-c++}" -std=c++17 -Wall -Wextra -Werror -DFALLOUT_PS5 -Isrc \
++    ps5/tests/data_elevation_test.cc \
++    src/platform/ps5/elevation.cc \
++    src/platform/ps5/migrate.cc \
++    src/platform/ps5/storage.cc \
++    -o "$tmp/test"
++"$tmp/test"
++echo 'PS5 /data elevation and migration tests passed'
+diff --git a/ps5/tests/data_elevation_test.cc b/ps5/tests/data_elevation_test.cc
+new file mode 100644
+index 0000000..bec9b92
+--- /dev/null
++++ b/ps5/tests/data_elevation_test.cc
+@@ -0,0 +1,564 @@
++#include "platform/ps5/elevation.h"
++#include "platform/ps5/migrate.h"
++#include "platform/ps5/storage.h"
++
++#include <cassert>
++#include <cerrno>
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#include <dirent.h>
++#include <fcntl.h>
++#include <string>
++#include <sys/stat.h>
++#include <unistd.h>
++#include <vector>
++
++namespace {
++
++using namespace fallout::ps5;
++
++bool exists(const std::string& path) {
++    struct stat info{};
++    return ::lstat(path.c_str(), &info) == 0;
++}
++
++bool isDir(const std::string& path) {
++    struct stat info{};
++    return ::stat(path.c_str(), &info) == 0 && S_ISDIR(info.st_mode);
++}
++
++std::string readFile(const std::string& path) {
++    FILE* f = std::fopen(path.c_str(), "rb");
++    assert(f != nullptr);
++    std::string out;
++    char buf[1024];
++    std::size_t n = 0;
++    while ((n = std::fread(buf, 1, sizeof(buf), f)) > 0) {
++        out.append(buf, n);
++    }
++    std::fclose(f);
++    return out;
++}
++
++void writeFile(const std::string& path, const std::string& content, mode_t mode = 0644) {
++    const int fd = ::open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC, mode);
++    assert(fd >= 0);
++    std::size_t off = 0;
++    while (off < content.size()) {
++        const ssize_t w = ::write(fd, content.data() + off, content.size() - off);
++        assert(w > 0);
++        off += static_cast<std::size_t>(w);
++    }
++    assert(::close(fd) == 0);
++}
++
++void mkdirOne(const std::string& path, mode_t mode = 0755) {
++    if (::mkdir(path.c_str(), mode) != 0) {
++        assert(errno == EEXIST);
++    }
++}
++
++void mkdirTree(const std::string& path) {
++    std::string cur;
++    for (std::size_t i = 0; i < path.size(); ++i) {
++        cur.push_back(path[i]);
++        if ((path[i] == '/' || i + 1 == path.size()) && cur.size() > 1) {
++            mkdirOne(cur);
++        }
++    }
++}
++
++void removeTree(const std::string& path) {
++    struct stat info{};
++    if (::lstat(path.c_str(), &info) != 0) return;
++    if (S_ISDIR(info.st_mode)) {
++        (void)::chmod(path.c_str(), 0700);
++        DIR* dir = ::opendir(path.c_str());
++        if (dir != nullptr) {
++            std::vector<std::string> children;
++            while (struct dirent* entry = ::readdir(dir)) {
++                if (std::strcmp(entry->d_name, ".") != 0 && std::strcmp(entry->d_name, "..") != 0) {
++                    children.emplace_back(path + "/" + entry->d_name);
++                }
++            }
++            ::closedir(dir);
++            for (const std::string& child : children) {
++                removeTree(child);
++            }
++        }
++        assert(::rmdir(path.c_str()) == 0);
++    } else {
++        assert(::unlink(path.c_str()) == 0);
++    }
++}
++
++std::string makeTempRoot(const std::string& base, const std::string& name) {
++    const std::string root = base + "/" + name;
++    removeTree(root);
++    mkdirTree(root + "/data");
++    mkdirTree(root + "/download0");
++    mkdirTree(root + "/app0/sce_sys");
++    mkdirTree(root + "/app0/fallout2");
++    writeFile(root + "/app0/sce_sys/param.json",
++              "{\n  \"titleId\": \"PPSA99742\",\n  \"contentVersion\": \"01.000.000\"\n}\n");
++    writeFile(root + "/app0/eboot.bin", "elf");
++    return root;
++}
++
++void testDefaults() {
++    elevation::Options opts;
++    assert(opts.residentPolls == 30);
++    assert(opts.gracePolls == 20);
++    assert(opts.pollIntervalUs == 50000);
++}
++
++void testProbeSuccessExisting(const std::string& base) {
++    const std::string root = makeTempRoot(base, "probe-existing");
++    elevation::Options opts;
++    opts.rootPrefix = root;
++    opts.pid = 4242;
++
++    assert(elevation::request(opts) == elevation::Status::ok);
++    assert(std::string(elevation::path()) == "existing");
++    assert(!exists(root + "/data/.f2_probe_4242"));
++    assert(!exists(root + "/download0/elevate_proc"));
++    assert(!exists(root + "/download0/lapy_owned_result"));
++}
++
++void testProbeMismatchHardFailure(const std::string& base) {
++    const std::string root = makeTempRoot(base, "probe-mismatch");
++    int publishCount = 0;
++    elevation::Options opts;
++    opts.rootPrefix = root;
++    opts.pid = 4243;
++    opts.afterProbeWriteFn = [](int fd) {
++        assert(::lseek(fd, 0, SEEK_SET) == 0);
++        assert(::write(fd, "CORRUPT\n", 8) == 8);
++    };
++    opts.renameFn = [&](const char* src, const char* dst) {
++        ++publishCount;
++        return ::rename(src, dst);
++    };
++
++    assert(elevation::request(opts) == elevation::Status::apply_failed);
++    assert(std::string(elevation::path()) == "none");
++    assert(publishCount == 0);
++    assert(!exists(root + "/data/.f2_probe_4243"));
++    assert(!exists(root + "/download0/elevate_proc"));
++    assert(!exists(root + "/download0/lapy_owned_result"));
++}
++
++void testProbeEaccesAndResidentGrant(const std::string& base) {
++    const std::string root = makeTempRoot(base, "resident-grant");
++    assert(::chmod((root + "/data").c_str(), 0500) == 0);
++
++    int publishCount = 0;
++    unsigned sleeps = 0;
++    elevation::Options opts;
++    opts.rootPrefix = root;
++    opts.pid = 1337;
++    opts.renameFn = [&](const char* src, const char* dst) {
++        ++publishCount;
++        assert(std::string(src) == root + "/download0/.elevate_proc.1337");
++        assert(std::string(dst) == root + "/download0/elevate_proc");
++        assert(!exists(dst));
++        assert(readFile(src) == "{\"PID\":1337}\n");
++        return ::rename(src, dst);
++    };
++    opts.sleepFn = [&](unsigned us) {
++        assert(us == 50000);
++        ++sleeps;
++        if (sleeps == 3) {
++            assert(exists(root + "/download0/elevate_proc"));
++            assert(readFile(root + "/download0/elevate_proc") == "{\"PID\":1337}\n");
++            assert(::unlink((root + "/download0/elevate_proc").c_str()) == 0);
++            assert(::chmod((root + "/data").c_str(), 0700) == 0);
++        }
++    };
++
++    assert(elevation::request(opts) == elevation::Status::ok);
++    assert(std::string(elevation::path()) == "resident");
++    assert(publishCount == 1);
++    assert(sleeps == 3);
++    assert(!exists(root + "/download0/.elevate_proc.1337"));
++    assert(readFile(root + "/download0/lapy_owned_result") == "DATA_OK=1 OPEN_ERRNO=0\n");
++}
++
++void testEnoentClaimedGraceGrantAndTimeout(const std::string& base) {
++    // Subcase A: daemon claims elevate_proc (unlink -> ENOENT on cancel) and grants during grace window.
++    {
++        const std::string root = makeTempRoot(base, "enoent-grant");
++        assert(::chmod((root + "/data").c_str(), 0500) == 0);
++        int publishCount = 0;
++        unsigned sleeps = 0;
++        elevation::Options opts;
++        opts.rootPrefix = root;
++        opts.pid = 2001;
++        opts.renameFn = [&](const char* src, const char* dst) {
++            ++publishCount;
++            return ::rename(src, dst);
++        };
++        opts.sleepFn = [&](unsigned) {
++            ++sleeps;
++            if (sleeps == 1) {
++                assert(::unlink((root + "/download0/elevate_proc").c_str()) == 0);
++            } else if (sleeps == 35) {
++                assert(::chmod((root + "/data").c_str(), 0700) == 0);
++            }
++        };
++
++        assert(elevation::request(opts) == elevation::Status::ok);
++        assert(std::string(elevation::path()) == "resident");
++        assert(publishCount == 1);
++        assert(sleeps == 35);
++        assert(readFile(root + "/download0/lapy_owned_result") == "DATA_OK=1 OPEN_ERRNO=0\n");
++    }
++
++    // Subcase B: daemon claims elevate_proc and never grants -> 30 + 20 = 50 polls, timeout.
++    {
++        const std::string root = makeTempRoot(base, "enoent-timeout");
++        assert(::chmod((root + "/data").c_str(), 0500) == 0);
++        int publishCount = 0;
++        unsigned sleeps = 0;
++        elevation::Options opts;
++        opts.rootPrefix = root;
++        opts.pid = 2002;
++        opts.renameFn = [&](const char* src, const char* dst) {
++            ++publishCount;
++            return ::rename(src, dst);
++        };
++        opts.sleepFn = [&](unsigned) {
++            ++sleeps;
++            if (sleeps == 1) {
++                assert(::unlink((root + "/download0/elevate_proc").c_str()) == 0);
++            }
++        };
++
++        assert(elevation::request(opts) == elevation::Status::timeout);
++        assert(std::string(elevation::path()) == "resident");
++        assert(publishCount == 1);
++        assert(sleeps == 50);
++        assert(readFile(root + "/download0/lapy_owned_result") ==
++               "DATA_OK=0 OPEN_ERRNO=" + std::to_string(EACCES) + "\n");
++    }
++}
++
++void testCancelledGraceGrantAndTimeout(const std::string& base) {
++    // Subcase A: daemon never claimed elevate_proc before cancel unlink, then grants during grace window.
++    {
++        const std::string root = makeTempRoot(base, "cancel-grant");
++        assert(::chmod((root + "/data").c_str(), 0500) == 0);
++        int publishCount = 0;
++        unsigned sleeps = 0;
++        elevation::Options opts;
++        opts.rootPrefix = root;
++        opts.pid = 3001;
++        opts.renameFn = [&](const char* src, const char* dst) {
++            ++publishCount;
++            return ::rename(src, dst);
++        };
++        opts.sleepFn = [&](unsigned) {
++            ++sleeps;
++            if (sleeps == 33) {
++                assert(!exists(root + "/download0/elevate_proc"));
++                assert(::chmod((root + "/data").c_str(), 0700) == 0);
++            }
++        };
++
++        assert(elevation::request(opts) == elevation::Status::ok);
++        assert(std::string(elevation::path()) == "resident");
++        assert(publishCount == 1);
++        assert(sleeps == 33);
++        assert(readFile(root + "/download0/lapy_owned_result") == "DATA_OK=1 OPEN_ERRNO=0\n");
++    }
++
++    // Subcase B: cancelled and never granted -> 30 + 20 = 50 polls, DATA_OK=0 OPEN_ERRNO=EACCES.
++    {
++        const std::string root = makeTempRoot(base, "cancel-timeout");
++        assert(::chmod((root + "/data").c_str(), 0500) == 0);
++        int publishCount = 0;
++        unsigned sleeps = 0;
++        elevation::Options opts;
++        opts.rootPrefix = root;
++        opts.pid = 3002;
++        opts.renameFn = [&](const char* src, const char* dst) {
++            ++publishCount;
++            return ::rename(src, dst);
++        };
++        opts.sleepFn = [&](unsigned) { ++sleeps; };
++
++        assert(elevation::request(opts) == elevation::Status::timeout);
++        assert(std::string(elevation::path()) == "none");
++        assert(publishCount == 1);
++        assert(sleeps == 50);
++        assert(!exists(root + "/download0/elevate_proc"));
++        assert(readFile(root + "/download0/lapy_owned_result") ==
++               "DATA_OK=0 OPEN_ERRNO=" + std::to_string(EACCES) + "\n");
++    }
++}
++
++void testFallbackWhenDataMkdirFails(const std::string& base) {
++    const std::string root = makeTempRoot(base, "mkdir-fail");
++    writeFile(root + "/data/fallout2", "blocker");
++    mkdirTree(root + "/download0/fallout2");
++    writeFile(root + "/download0/fallout2/fallout2.cfg", "orig");
++
++    std::string logPath = root + "/startup.log";
++    FILE* logFile = std::fopen(logPath.c_str(), "wb");
++    assert(logFile != nullptr);
++
++    StorageOptions opts;
++    opts.elevation.rootPrefix = root;
++    opts.elevation.pid = 4001;
++    opts.logStream = logFile;
++    const StorageLayout layout = prepareStorage(opts);
++    std::fclose(logFile);
++
++    assert(layout.granted());
++    assert(layout.stateRoot == root + "/download0/fallout2");
++    assert(!layout.migration.ran);
++    assert(layout.migration.copied == 0);
++    assert(readFile(logPath) ==
++           "[f2-ps5] storage access=ok route=existing app=" + root + "/app0 data=" +
++               root + "/download0/fallout2 migrated=0\n");
++}
++
++void testMigrationEmptySkipOverwriteAndFailure(const std::string& base) {
++    // Full happy migration from /download0/fallout2 into empty /data/fallout2.
++    {
++        const std::string root = makeTempRoot(base, "migrate-ok");
++        mkdirTree(root + "/download0/fallout2/data/SAVEGAME/SLOT01");
++        mkdirTree(root + "/download0/fallout2/data/MAPS");
++        mkdirTree(root + "/download0/fallout2/MAPS");
++        mkdirTree(root + "/download0/fallout2/SAVEGAME");
++        writeFile(root + "/download0/fallout2/fallout2.cfg", "cfg=1\n");
++        writeFile(root + "/download0/fallout2/debug.log", "ignored log\n");
++        writeFile(root + "/download0/fallout2/data/engine.LOG", "ignored upper log\n");
++        writeFile(root + "/download0/fallout2/data/SAVEGAME/SLOT01/SAVE.DAT", "slot1");
++        writeFile(root + "/download0/fallout2/data/SAVEGAME/SLOT01/SAVE.DAT.tmp", "partial");
++        writeFile(root + "/download0/fallout2/data/SAVEGAME/SLOT01/extra.TMP", "partial2");
++        writeFile(root + "/download0/fallout2/data/MAPS/ARROYO.SAV", "map1");
++        writeFile(root + "/download0/fallout2/MAPS/TOP.SAV", "topmap");
++        writeFile(root + "/download0/fallout2/SAVEGAME/TOP.DAT", "topsave");
++
++        std::string logPath = root + "/startup.log";
++        FILE* logFile = std::fopen(logPath.c_str(), "wb");
++        assert(logFile != nullptr);
++
++        StorageOptions opts;
++        opts.elevation.rootPrefix = root;
++        opts.elevation.pid = 5001;
++        opts.logStream = logFile;
++        const StorageLayout layout = prepareStorage(opts);
++        std::fclose(logFile);
++
++        assert(layout.granted());
++        assert(layout.stateRoot == root + "/data/fallout2");
++        assert(layout.previousRoot == root + "/download0/fallout2");
++        assert(layout.migration.ran);
++        assert(layout.migration.copied == 5);
++        assert(layout.migration.failed == 0);
++        assert(exists(root + "/data/fallout2/.migrated"));
++        assert(readFile(root + "/data/fallout2/fallout2.cfg") == "cfg=1\n");
++        assert(readFile(root + "/data/fallout2/data/SAVEGAME/SLOT01/SAVE.DAT") == "slot1");
++        assert(readFile(root + "/data/fallout2/data/MAPS/ARROYO.SAV") == "map1");
++        assert(readFile(root + "/data/fallout2/MAPS/TOP.SAV") == "topmap");
++        assert(readFile(root + "/data/fallout2/SAVEGAME/TOP.DAT") == "topsave");
++        assert(!exists(root + "/data/fallout2/debug.log"));
++        assert(!exists(root + "/data/fallout2/data/engine.LOG"));
++        assert(!exists(root + "/data/fallout2/data/SAVEGAME/SLOT01/SAVE.DAT.tmp"));
++        assert(!exists(root + "/data/fallout2/data/SAVEGAME/SLOT01/extra.TMP"));
++
++        const std::string logText = readFile(logPath);
++        assert(logText ==
++               "[f2-ps5] storage access=ok route=existing app=" + root + "/app0 data=" +
++                   root + "/data/fallout2 migrated=5\n");
++
++        // Second run: .migrated exists, destination not empty -> must not re-run.
++        writeFile(root + "/download0/fallout2/data/SAVEGAME/SLOT01/SAVE.DAT", "newer");
++        opts.logStream = nullptr;
++        const StorageLayout second = prepareStorage(opts);
++        assert(!second.migration.ran);
++        assert(second.migration.copied == 0);
++        assert(readFile(root + "/data/fallout2/data/SAVEGAME/SLOT01/SAVE.DAT") == "slot1");
++    }
++
++    // Marker-only destination must still skip migration.
++    {
++        const std::string root = makeTempRoot(base, "migrate-marker-only");
++        mkdirTree(root + "/download0/fallout2/SAVEGAME");
++        writeFile(root + "/download0/fallout2/SAVEGAME/SLOT.DAT", "x");
++        mkdirTree(root + "/data/fallout2");
++        writeFile(root + "/data/fallout2/.migrated", "1\n");
++
++        StorageOptions opts;
++        opts.elevation.rootPrefix = root;
++        opts.elevation.pid = 5002;
++        opts.logStream = nullptr;
++        const StorageLayout layout = prepareStorage(opts);
++        assert(!layout.migration.ran);
++        assert(!exists(root + "/data/fallout2/SAVEGAME"));
++    }
++
++    // Destination with any existing file must skip migration.
++    {
++        const std::string root = makeTempRoot(base, "migrate-nonempty");
++        mkdirTree(root + "/download0/fallout2/SAVEGAME");
++        writeFile(root + "/download0/fallout2/fallout2.cfg", "new");
++        writeFile(root + "/download0/fallout2/SAVEGAME/SLOT.DAT", "x");
++        mkdirTree(root + "/data/fallout2");
++        writeFile(root + "/data/fallout2/existing.txt", "keep");
++
++        StorageOptions opts;
++        opts.elevation.rootPrefix = root;
++        opts.elevation.pid = 5003;
++        opts.logStream = nullptr;
++        const StorageLayout layout = prepareStorage(opts);
++        assert(!layout.migration.ran);
++        assert(!exists(root + "/data/fallout2/.migrated"));
++        assert(!exists(root + "/data/fallout2/fallout2.cfg"));
++    }
++
++    // copyFileNoOverwrite unit check: never overwrites existing file.
++    {
++        const std::string root = makeTempRoot(base, "no-overwrite");
++        writeFile(root + "/src.cfg", "new-data");
++        writeFile(root + "/dst.cfg", "keep-me");
++        assert(copyFileNoOverwrite(root + "/src.cfg", root + "/dst.cfg") == 0);
++        assert(readFile(root + "/dst.cfg") == "keep-me");
++    }
++
++    // Copy failure leaves .migrated absent and logs single line with migration_failed.
++    {
++        const std::string root = makeTempRoot(base, "migrate-fail");
++        mkdirTree(root + "/download0/fallout2/SAVEGAME");
++        writeFile(root + "/download0/fallout2/fallout2.cfg", "ok-cfg");
++        writeFile(root + "/download0/fallout2/SAVEGAME/BAD.DAT", "secret", 0600);
++        assert(::chmod((root + "/download0/fallout2/SAVEGAME/BAD.DAT").c_str(), 0000) == 0);
++
++        std::string logPath = root + "/startup.log";
++        FILE* logFile = std::fopen(logPath.c_str(), "wb");
++        assert(logFile != nullptr);
++
++        StorageOptions opts;
++        opts.elevation.rootPrefix = root;
++        opts.elevation.pid = 5004;
++        opts.logStream = logFile;
++        const StorageLayout layout = prepareStorage(opts);
++        std::fclose(logFile);
++
++        assert(layout.migration.ran);
++        assert(layout.migration.copied == 1);
++        assert(layout.migration.failed == 1);
++        assert(!exists(root + "/data/fallout2/.migrated"));
++        assert(readFile(root + "/data/fallout2/fallout2.cfg") == "ok-cfg");
++        const std::string logText = readFile(logPath);
++        assert(logText.find('\n') == logText.size() - 1);
++        assert(logText ==
++               "[f2-ps5] storage access=ok route=existing app=" + root + "/app0 data=" +
++                   root + "/data/fallout2 migrated=1 migration_failed=1\n");
++    }
++
++    // Fallback previous_root: /mnt/sandbox/<TITLE_ID>_000/download0/fallout2 when /download0/fallout2 is absent.
++    {
++        const std::string root = makeTempRoot(base, "migrate-sandbox-prev");
++        mkdirTree(root + "/mnt/sandbox/PPSA99742_000/download0/fallout2");
++        writeFile(root + "/mnt/sandbox/PPSA99742_000/download0/fallout2/fallout2.cfg", "sandbox-cfg");
++
++        StorageOptions opts;
++        opts.elevation.rootPrefix = root;
++        opts.elevation.pid = 5005;
++        opts.logStream = nullptr;
++        const StorageLayout layout = prepareStorage(opts);
++
++        assert(layout.previousRoot == root + "/mnt/sandbox/PPSA99742_000/download0/fallout2");
++        assert(layout.migration.ran);
++        assert(layout.migration.copied == 1);
++        assert(readFile(root + "/data/fallout2/fallout2.cfg") == "sandbox-cfg");
++    }
++
++    // No grant -> migration never runs, assetRoot stays /app0/fallout2, stateRoot stays /download0/fallout2.
++    {
++        const std::string root = makeTempRoot(base, "no-grant-no-migrate");
++        assert(::chmod((root + "/data").c_str(), 0500) == 0);
++        mkdirTree(root + "/download0/fallout2");
++        writeFile(root + "/download0/fallout2/fallout2.cfg", "keep");
++
++        StorageOptions opts;
++        opts.elevation.rootPrefix = root;
++        opts.elevation.pid = 5006;
++        opts.elevation.residentPolls = 1;
++        opts.elevation.gracePolls = 1;
++        opts.elevation.sleepFn = [](unsigned) {};
++        opts.logStream = nullptr;
++        const StorageLayout layout = prepareStorage(opts);
++
++        assert(!layout.granted());
++        assert(layout.appDir == root + "/app0");
++        assert(layout.assetRoot == root + "/app0/fallout2");
++        assert(layout.stateRoot == root + "/download0/fallout2");
++        assert(!layout.migration.ran);
++    }
++}
++
++void testAppDirRediscoveryOrder(const std::string& base) {
++    const std::string root = makeTempRoot(base, "app-dir-order");
++    const std::string title = "PPSA99742";
++    const std::string c1 = root + "/app0";
++    const std::string c2 = root + "/system_ex/app/" + title;
++    const std::string c3 = root + "/data/homebrew/" + title;
++    const std::string c4 = root + "/mnt/sandbox/" + title + "_000/app0";
++
++    mkdirTree(c2);
++    mkdirTree(c3);
++    mkdirTree(c4);
++    writeFile(c2 + "/eboot.bin", "2");
++    writeFile(c3 + "/eboot.bin", "3");
++    writeFile(c4 + "/eboot.bin", "4");
++
++    assert(findAppDir(root, title) == c1);
++    assert(::unlink((c1 + "/eboot.bin").c_str()) == 0);
++    assert(findAppDir(root, title) == c2);
++    assert(::unlink((c2 + "/eboot.bin").c_str()) == 0);
++    assert(findAppDir(root, title) == c3);
++    assert(::unlink((c3 + "/eboot.bin").c_str()) == 0);
++    assert(findAppDir(root, title) == c4);
++    assert(::unlink((c4 + "/eboot.bin").c_str()) == 0);
++    assert(findAppDir(root, title) == c1);
++
++    // End-to-end prepareStorage when /app0 disappears after param.json read (simulate missing /app0/eboot.bin).
++    writeFile(c3 + "/eboot.bin", "homebrew");
++    mkdirTree(c3 + "/fallout2");
++    StorageOptions opts;
++    opts.elevation.rootPrefix = root;
++    opts.elevation.pid = 6001;
++    opts.logStream = nullptr;
++    const StorageLayout layout = prepareStorage(opts);
++    assert(layout.titleId == "PPSA99742");
++    assert(layout.appDir == c3);
++    assert(layout.assetRoot == c3 + "/fallout2");
++    assert(isDir(layout.assetRoot));
++}
++
++} // namespace
++
++int main() {
++    char tmpl[] = "/tmp/f2-elev-test.XXXXXX";
++    char* dir = ::mkdtemp(tmpl);
++    assert(dir != nullptr);
++    const std::string base(dir);
++
++    testDefaults();
++    testProbeSuccessExisting(base);
++    testProbeMismatchHardFailure(base);
++    testProbeEaccesAndResidentGrant(base);
++    testEnoentClaimedGraceGrantAndTimeout(base);
++    testCancelledGraceGrantAndTimeout(base);
++    testFallbackWhenDataMkdirFails(base);
++    testMigrationEmptySkipOverwriteAndFailure(base);
++    testAppDirRediscoveryOrder(base);
++
++    removeTree(base);
++    return 0;
++}
+diff --git a/src/platform/ps5/elevation.cc b/src/platform/ps5/elevation.cc
+new file mode 100644
+index 0000000..8b2c2bd
+--- /dev/null
++++ b/src/platform/ps5/elevation.cc
+@@ -0,0 +1,270 @@
++/*
++ * Adapted from PS5-Lapy-JB-Daemon / ps5-native-app-boilerplate
++ * Copyright (C) 2026 BlackBearReloaded
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ */
++#include "platform/ps5/elevation.h"
++
++#include <array>
++#include <cerrno>
++#include <cstdint>
++#include <cstdio>
++#include <fcntl.h>
++#include <limits>
++#include <sys/stat.h>
++#include <unistd.h>
++
++namespace fallout::ps5::elevation {
++
++namespace {
++
++const char* selectedPath = "none";
++
++class File {
++public:
++    explicit File(int descriptor = -1) noexcept : descriptor_{descriptor} {}
++    ~File() { closeNow(); }
++    File(const File&) = delete;
++    File& operator=(const File&) = delete;
++
++    [[nodiscard]] int get() const noexcept { return descriptor_; }
++
++    int closeNow() noexcept {
++        if (descriptor_ < 0) return 0;
++        const int rc = ::close(descriptor_);
++        descriptor_ = -1;
++        return rc;
++    }
++
++private:
++    int descriptor_;
++};
++
++bool writeAll(int descriptor, const void* data, std::size_t length) noexcept {
++    const auto* bytes = static_cast<const char*>(data);
++    while (length != 0) {
++        const ssize_t count = ::write(descriptor, bytes, length);
++        if (count < 0) {
++            if (errno == EINTR) continue;
++            return false;
++        }
++        if (count == 0 || static_cast<std::size_t>(count) > length) return false;
++        bytes += count;
++        length -= static_cast<std::size_t>(count);
++    }
++    return true;
++}
++
++bool readAll(int descriptor, void* data, std::size_t length) noexcept {
++    auto* bytes = static_cast<char*>(data);
++    while (length != 0) {
++        const ssize_t count = ::read(descriptor, bytes, length);
++        if (count < 0) {
++            if (errno == EINTR) continue;
++            return false;
++        }
++        if (count == 0 || static_cast<std::size_t>(count) > length) return false;
++        bytes += count;
++        length -= static_cast<std::size_t>(count);
++    }
++    return true;
++}
++
++std::string prefixedPath(const Options& options, const char* absolutePath) {
++    return options.rootPrefix + absolutePath;
++}
++
++bool publishRequest(const Options& options, pid_t pid) noexcept {
++    std::array<char, 64> body{};
++    const int bodyLength = std::snprintf(body.data(), body.size(), "{\"PID\":%ld}\n", static_cast<long>(pid));
++    if (bodyLength <= 0 || static_cast<std::size_t>(bodyLength) >= body.size()) return false;
++
++    const std::string tempPath = prefixedPath(options, "/download0/.elevate_proc.") + std::to_string(static_cast<long>(pid));
++    const std::string requestPath = prefixedPath(options, "/download0/elevate_proc");
++
++    (void)::unlink(tempPath.c_str());
++    File output{::open(tempPath.c_str(), O_WRONLY | O_CREAT | O_EXCL, 0644)};
++    if (output.get() < 0 || !writeAll(output.get(), body.data(), static_cast<std::size_t>(bodyLength))) {
++        (void)output.closeNow();
++        (void)::unlink(tempPath.c_str());
++        return false;
++    }
++    if (output.closeNow() != 0) {
++        (void)::unlink(tempPath.c_str());
++        return false;
++    }
++    const int renamed = options.renameFn
++        ? options.renameFn(tempPath.c_str(), requestPath.c_str())
++        : ::rename(tempPath.c_str(), requestPath.c_str());
++    if (renamed != 0) {
++        (void)::unlink(tempPath.c_str());
++        return false;
++    }
++    return true;
++}
++
++bool verifyData(const Options& options, pid_t pid, int& openError) noexcept {
++    constexpr std::array<char, 8> token{'L', 'A', 'P', 'Y', 'O', 'W', 'N', '\n'};
++    std::array<char, token.size()> actual{};
++    const std::string probePath = prefixedPath(options, "/data/.f2_probe_") + std::to_string(static_cast<long>(pid));
++
++    (void)::unlink(probePath.c_str());
++    File file{::open(probePath.c_str(), O_RDWR | O_CREAT | O_EXCL, 0600)};
++    if (file.get() < 0) {
++        openError = errno;
++        return false;
++    }
++    openError = 0;
++
++    bool passed = writeAll(file.get(), token.data(), token.size());
++    if (passed && options.afterProbeWriteFn) {
++        options.afterProbeWriteFn(file.get());
++    }
++    if (passed) {
++        passed = (::lseek(file.get(), 0, SEEK_SET) == 0) &&
++                 readAll(file.get(), actual.data(), actual.size()) &&
++                 (actual == token);
++    }
++    (void)file.closeNow();
++    (void)::unlink(probePath.c_str());
++    return passed;
++}
++
++bool waitForData(const Options& options, pid_t pid, unsigned polls, int& openError, bool& proofFailed) noexcept {
++    for (unsigned poll = 0; poll < polls; ++poll) {
++        if (verifyData(options, pid, openError)) return true;
++        if (openError == 0) {
++            proofFailed = true;
++            return false;
++        }
++        if (options.sleepFn) {
++            options.sleepFn(options.pollIntervalUs);
++        } else {
++            (void)::usleep(options.pollIntervalUs);
++        }
++    }
++    return false;
++}
++
++void reportResult(int descriptor, bool dataOk, int openError) noexcept {
++    std::array<char, 96> result{};
++    const int length = std::snprintf(result.data(), result.size(), "DATA_OK=%d OPEN_ERRNO=%d\n",
++                                     dataOk ? 1 : 0, openError);
++    if (length > 0 && static_cast<std::size_t>(length) < result.size()) {
++        (void)writeAll(descriptor, result.data(), static_cast<std::size_t>(length));
++    }
++}
++
++Status tryResident(const Options& options, pid_t pid) noexcept {
++    const std::string resultPath = prefixedPath(options, "/download0/lapy_owned_result");
++    const std::string requestPath = prefixedPath(options, "/download0/elevate_proc");
++
++    File result{::open(resultPath.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644)};
++    if (result.get() < 0) {
++        selectedPath = "none";
++        return Status::unavailable;
++    }
++    (void)::fchmod(result.get(), 0644);
++
++    const bool credOk = options.prepareCredFn ? options.prepareCredFn() : (::seteuid(::geteuid()) == 0);
++    if (!credOk) {
++        selectedPath = "none";
++        return Status::prepare_failed;
++    }
++
++    if (!publishRequest(options, pid)) {
++        selectedPath = "none";
++        return Status::transport_error;
++    }
++
++    int openError = 0;
++    bool proofFailed = false;
++    if (waitForData(options, pid, options.residentPolls, openError, proofFailed)) {
++        reportResult(result.get(), true, 0);
++        selectedPath = "resident";
++        return Status::ok;
++    }
++    if (proofFailed) {
++        reportResult(result.get(), false, openError);
++        selectedPath = "resident";
++        return Status::apply_failed;
++    }
++
++    errno = 0;
++    if (::unlink(requestPath.c_str()) != 0) {
++        if (errno != ENOENT) {
++            reportResult(result.get(), false, openError);
++            selectedPath = "resident";
++            return Status::transport_error;
++        }
++        // ENOENT means the daemon already claimed elevate_proc; wait one grace window without republishing.
++        if (waitForData(options, pid, options.gracePolls, openError, proofFailed)) {
++            reportResult(result.get(), true, 0);
++            selectedPath = "resident";
++            return Status::ok;
++        }
++        reportResult(result.get(), false, openError);
++        selectedPath = "resident";
++        return proofFailed ? Status::apply_failed : Status::timeout;
++    }
++
++    // Cancelled before claim; wait one grace window in case the daemon read it just before unlink.
++    if (waitForData(options, pid, options.gracePolls, openError, proofFailed)) {
++        reportResult(result.get(), true, 0);
++        selectedPath = "resident";
++        return Status::ok;
++    }
++    reportResult(result.get(), false, openError);
++    selectedPath = proofFailed ? "resident" : "none";
++    return proofFailed ? Status::apply_failed : Status::timeout;
++}
++
++} // namespace
++
++const char* statusName(Status status) noexcept {
++    switch (status) {
++    case Status::ok: return "ok";
++    case Status::invalid_request: return "invalid_request";
++    case Status::unsupported_version: return "unsupported_version";
++    case Status::unsupported_capability: return "unsupported_capability";
++    case Status::target_mismatch: return "target_mismatch";
++    case Status::unavailable: return "unavailable";
++    case Status::prepare_failed: return "prepare_failed";
++    case Status::apply_failed: return "apply_failed";
++    case Status::rollback_failed: return "rollback_failed";
++    case Status::transport_error: return "transport_error";
++    case Status::protocol_error: return "protocol_error";
++    case Status::timeout: return "timeout";
++    }
++    return "unknown";
++}
++
++Status request(const Options& options) noexcept {
++    selectedPath = "none";
++    const pid_t pid = options.pid != 0 ? options.pid : ::getpid();
++    if (pid <= 1) {
++        return Status::invalid_request;
++    }
++    if constexpr (sizeof(pid_t) > sizeof(std::int32_t)) {
++        if (static_cast<std::int64_t>(pid) > std::numeric_limits<std::int32_t>::max()) {
++            return Status::invalid_request;
++        }
++    }
++
++    int openError = 0;
++    if (verifyData(options, pid, openError)) {
++        selectedPath = "existing";
++        return Status::ok;
++    }
++    if (openError == 0) {
++        return Status::apply_failed;
++    }
++
++    return tryResident(options, pid);
++}
++
++const char* path() noexcept {
++    return selectedPath;
++}
++
++} // namespace fallout::ps5::elevation
+diff --git a/src/platform/ps5/elevation.h b/src/platform/ps5/elevation.h
+new file mode 100644
+index 0000000..7662dfa
+--- /dev/null
++++ b/src/platform/ps5/elevation.h
+@@ -0,0 +1,49 @@
++/*
++ * Adapted from PS5-Lapy-JB-Daemon / ps5-native-app-boilerplate
++ * Copyright (C) 2026 BlackBearReloaded
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ */
++#ifndef FALLOUT_PLATFORM_PS5_ELEVATION_H
++#define FALLOUT_PLATFORM_PS5_ELEVATION_H
++
++#include <cstdint>
++#include <functional>
++#include <string>
++#include <sys/types.h>
++
++namespace fallout::ps5::elevation {
++
++enum class Status : std::uint32_t {
++    ok = 0,
++    invalid_request = 1,
++    unsupported_version = 2,
++    unsupported_capability = 3,
++    target_mismatch = 4,
++    unavailable = 5,
++    prepare_failed = 6,
++    apply_failed = 7,
++    rollback_failed = 8,
++    transport_error = 9,
++    protocol_error = 10,
++    timeout = 11,
++};
++
++struct Options {
++    std::string rootPrefix;
++    pid_t pid = 0;
++    unsigned residentPolls = 30;
++    unsigned gracePolls = 20;
++    unsigned pollIntervalUs = 50000;
++    std::function<void(unsigned)> sleepFn;
++    std::function<bool()> prepareCredFn;
++    std::function<int(const char*, const char*)> renameFn;
++    std::function<void(int)> afterProbeWriteFn;
++};
++
++[[nodiscard]] const char* statusName(Status status) noexcept;
++[[nodiscard]] Status request(const Options& options = {}) noexcept;
++[[nodiscard]] const char* path() noexcept;
++
++} // namespace fallout::ps5::elevation
++
++#endif
+diff --git a/src/platform/ps5/migrate.cc b/src/platform/ps5/migrate.cc
+new file mode 100644
+index 0000000..ee02686
+--- /dev/null
++++ b/src/platform/ps5/migrate.cc
+@@ -0,0 +1,229 @@
++/*
++ * Adapted from PS5-Lapy-JB-Daemon / ps5-native-app-boilerplate
++ * Copyright (C) 2026 BlackBearReloaded
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ */
++#include "platform/ps5/migrate.h"
++
++#include <cctype>
++#include <cerrno>
++#include <cstring>
++#include <dirent.h>
++#include <fcntl.h>
++#include <sys/stat.h>
++#include <unistd.h>
++#include <vector>
++
++namespace fallout::ps5 {
++
++namespace {
++
++constexpr const char* kMarkerName = ".migrated";
++
++bool statEntry(const std::string& path, struct stat& info) noexcept {
++    if (::lstat(path.c_str(), &info) == 0) return true;
++    return errno == EPERM && ::stat(path.c_str(), &info) == 0;
++}
++
++bool pathExists(const std::string& path) noexcept {
++    struct stat info{};
++    return statEntry(path, info);
++}
++
++bool isDirectory(const std::string& path) noexcept {
++    struct stat info{};
++    return ::stat(path.c_str(), &info) == 0 && S_ISDIR(info.st_mode);
++}
++
++bool ensureDirectory(const std::string& path) noexcept {
++    if (::mkdir(path.c_str(), 0777) == 0) {
++        (void)::chmod(path.c_str(), 0777);
++        return true;
++    }
++    return errno == EEXIST && isDirectory(path);
++}
++
++bool hasSuffixCaseInsensitive(const std::string& name, const char* suffix) noexcept {
++    const std::size_t suffixLen = std::strlen(suffix);
++    if (name.size() <= suffixLen) return false;
++    const std::size_t offset = name.size() - suffixLen;
++    for (std::size_t i = 0; i < suffixLen; ++i) {
++        const unsigned char a = static_cast<unsigned char>(name[offset + i]);
++        const unsigned char b = static_cast<unsigned char>(suffix[i]);
++        if (std::tolower(a) != std::tolower(b)) return false;
++    }
++    return true;
++}
++
++bool shouldSkipEntry(const std::string& name) noexcept {
++    return name == "." || name == ".." ||
++           hasSuffixCaseInsensitive(name, ".tmp") ||
++           hasSuffixCaseInsensitive(name, ".log");
++}
++
++bool writeAll(int fd, const char* data, std::size_t length) noexcept {
++    while (length != 0) {
++        const ssize_t written = ::write(fd, data, length);
++        if (written < 0) {
++            if (errno == EINTR) continue;
++            return false;
++        }
++        if (written == 0 || static_cast<std::size_t>(written) > length) return false;
++        data += written;
++        length -= static_cast<std::size_t>(written);
++    }
++    return true;
++}
++
++bool writeAtomicMarker(const std::string& path) noexcept {
++    const std::string tempPath = path + ".tmp";
++    (void)::unlink(tempPath.c_str());
++    const int fd = ::open(tempPath.c_str(), O_WRONLY | O_CREAT | O_EXCL, 0644);
++    if (fd < 0) return false;
++    const bool wrote = writeAll(fd, "1\n", 2);
++    const int closed = ::close(fd);
++    if (!wrote || closed != 0 || ::rename(tempPath.c_str(), path.c_str()) != 0) {
++        (void)::unlink(tempPath.c_str());
++        return false;
++    }
++    return true;
++}
++
++void copyTreeRecursive(const std::string& fromDir, const std::string& toDir, MigrationResult& result) {
++    struct stat fromInfo{};
++    if (!statEntry(fromDir, fromInfo) || !S_ISDIR(fromInfo.st_mode)) return;
++
++    DIR* dir = ::opendir(fromDir.c_str());
++    if (dir == nullptr) {
++        ++result.failed;
++        return;
++    }
++
++    std::vector<std::string> names;
++    while (struct dirent* entry = ::readdir(dir)) {
++        const std::string name = entry->d_name;
++        if (!shouldSkipEntry(name)) {
++            names.push_back(name);
++        }
++    }
++    (void)::closedir(dir);
++
++    if (!ensureDirectory(toDir)) {
++        ++result.failed;
++        return;
++    }
++
++    for (const std::string& name : names) {
++        const std::string src = fromDir + "/" + name;
++        const std::string dst = toDir + "/" + name;
++        struct stat info{};
++        if (!statEntry(src, info)) {
++            ++result.failed;
++            continue;
++        }
++        if (S_ISDIR(info.st_mode)) {
++            copyTreeRecursive(src, dst, result);
++        } else if (S_ISREG(info.st_mode)) {
++            const int copied = copyFileNoOverwrite(src, dst);
++            if (copied > 0) {
++                ++result.copied;
++            } else if (copied < 0) {
++                ++result.failed;
++            }
++        }
++    }
++}
++
++} // namespace
++
++bool isDestinationEmptyForMigration(const std::string& destRoot) {
++    if (destRoot.empty() || pathExists(destRoot + "/" + kMarkerName)) return false;
++    DIR* dir = ::opendir(destRoot.c_str());
++    if (dir == nullptr) return false;
++
++    bool empty = true;
++    while (struct dirent* entry = ::readdir(dir)) {
++        if (std::strcmp(entry->d_name, ".") != 0 && std::strcmp(entry->d_name, "..") != 0) {
++            empty = false;
++            break;
++        }
++    }
++    (void)::closedir(dir);
++    return empty;
++}
++
++int copyFileNoOverwrite(const std::string& from, const std::string& to) {
++    struct stat srcInfo{};
++    if (!statEntry(from, srcInfo) || !S_ISREG(srcInfo.st_mode)) return 0;
++    if (pathExists(to)) return 0;
++
++    const int inFd = ::open(from.c_str(), O_RDONLY);
++    if (inFd < 0) return -1;
++
++    const std::string tempPath = to + ".f2mig.tmp";
++    (void)::unlink(tempPath.c_str());
++    const int outFd = ::open(tempPath.c_str(), O_WRONLY | O_CREAT | O_EXCL, 0666);
++    if (outFd < 0) {
++        (void)::close(inFd);
++        return -1;
++    }
++
++    char buffer[16384];
++    bool ok = true;
++    for (;;) {
++        const ssize_t count = ::read(inFd, buffer, sizeof(buffer));
++        if (count < 0) {
++            if (errno == EINTR) continue;
++            ok = false;
++            break;
++        }
++        if (count == 0) break;
++        if (!writeAll(outFd, buffer, static_cast<std::size_t>(count))) {
++            ok = false;
++            break;
++        }
++    }
++
++    const int inClosed = ::close(inFd);
++    const int outClosed = ::close(outFd);
++    if (!ok || inClosed != 0 || outClosed != 0) {
++        (void)::unlink(tempPath.c_str());
++        return -1;
++    }
++    if (pathExists(to)) {
++        (void)::unlink(tempPath.c_str());
++        return 0;
++    }
++    if (::rename(tempPath.c_str(), to.c_str()) != 0) {
++        (void)::unlink(tempPath.c_str());
++        return -1;
++    }
++    return 1;
++}
++
++MigrationResult migrateState(const std::string& fromRoot, const std::string& toRoot) {
++    MigrationResult result;
++    if (fromRoot.empty() || toRoot.empty() || fromRoot == toRoot) return result;
++    if (!isDirectory(fromRoot) || !isDirectory(toRoot)) return result;
++    if (!isDestinationEmptyForMigration(toRoot)) return result;
++
++    result.ran = true;
++
++    const int cfgCopied = copyFileNoOverwrite(fromRoot + "/fallout2.cfg", toRoot + "/fallout2.cfg");
++    if (cfgCopied > 0) {
++        ++result.copied;
++    } else if (cfgCopied < 0) {
++        ++result.failed;
++    }
++
++    for (const char* tree : {"SAVEGAME", "MAPS", "data"}) {
++        copyTreeRecursive(fromRoot + "/" + tree, toRoot + "/" + tree, result);
++    }
++
++    if (result.failed == 0 && !writeAtomicMarker(toRoot + "/" + kMarkerName)) {
++        ++result.failed;
++    }
++    return result;
++}
++
++} // namespace fallout::ps5
+diff --git a/src/platform/ps5/migrate.h b/src/platform/ps5/migrate.h
+new file mode 100644
+index 0000000..d106977
+--- /dev/null
++++ b/src/platform/ps5/migrate.h
+@@ -0,0 +1,25 @@
++/*
++ * Adapted from PS5-Lapy-JB-Daemon / ps5-native-app-boilerplate
++ * Copyright (C) 2026 BlackBearReloaded
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ */
++#ifndef FALLOUT_PLATFORM_PS5_MIGRATE_H
++#define FALLOUT_PLATFORM_PS5_MIGRATE_H
++
++#include <string>
++
++namespace fallout::ps5 {
++
++struct MigrationResult {
++    bool ran = false;
++    int copied = 0;
++    int failed = 0;
++};
++
++[[nodiscard]] bool isDestinationEmptyForMigration(const std::string& destRoot);
++[[nodiscard]] int copyFileNoOverwrite(const std::string& from, const std::string& to);
++[[nodiscard]] MigrationResult migrateState(const std::string& fromRoot, const std::string& toRoot);
++
++} // namespace fallout::ps5
++
++#endif
+diff --git a/src/platform/ps5/storage.cc b/src/platform/ps5/storage.cc
+new file mode 100644
+index 0000000..28548d3
+--- /dev/null
++++ b/src/platform/ps5/storage.cc
+@@ -0,0 +1,174 @@
++/*
++ * Adapted from PS5-Lapy-JB-Daemon / ps5-native-app-boilerplate
++ * Copyright (C) 2026 BlackBearReloaded
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ */
++#include "platform/ps5/storage.h"
++
++#include <cctype>
++#include <cerrno>
++#include <fcntl.h>
++#include <sys/stat.h>
++#include <unistd.h>
++#include <vector>
++
++namespace fallout::ps5 {
++
++namespace {
++
++bool isFile(const std::string& path) noexcept {
++    struct stat info{};
++    return ::stat(path.c_str(), &info) == 0 && S_ISREG(info.st_mode);
++}
++
++bool isDirectory(const std::string& path) noexcept {
++    struct stat info{};
++    return ::stat(path.c_str(), &info) == 0 && S_ISDIR(info.st_mode);
++}
++
++bool readSmallFile(const std::string& path, std::string& out) {
++    constexpr std::size_t maxBytes = 65536;
++    const int fd = ::open(path.c_str(), O_RDONLY);
++    if (fd < 0) return false;
++
++    out.clear();
++    char buffer[4096];
++    bool ok = true;
++    for (;;) {
++        const ssize_t count = ::read(fd, buffer, sizeof(buffer));
++        if (count < 0) {
++            if (errno == EINTR) continue;
++            ok = false;
++            break;
++        }
++        if (count == 0) break;
++        if (out.size() + static_cast<std::size_t>(count) > maxBytes) {
++            ok = false;
++            break;
++        }
++        out.append(buffer, static_cast<std::size_t>(count));
++    }
++    (void)::close(fd);
++    return ok;
++}
++
++bool isValidTitleId(const std::string& value) noexcept {
++    if (value.empty() || value.find("..") != std::string::npos) return false;
++    for (unsigned char ch : value) {
++        if (ch < 0x20 || ch == '/' || ch == '\\') return false;
++    }
++    return true;
++}
++
++} // namespace
++
++std::string extractTitleId(const std::string& paramJson) {
++    const std::string key = "\"titleId\"";
++    std::size_t pos = paramJson.find(key);
++    while (pos != std::string::npos) {
++        std::size_t cursor = pos + key.size();
++        while (cursor < paramJson.size() && std::isspace(static_cast<unsigned char>(paramJson[cursor]))) {
++            ++cursor;
++        }
++        if (cursor < paramJson.size() && paramJson[cursor] == ':') {
++            ++cursor;
++            while (cursor < paramJson.size() && std::isspace(static_cast<unsigned char>(paramJson[cursor]))) {
++                ++cursor;
++            }
++            if (cursor < paramJson.size() && paramJson[cursor] == '"') {
++                ++cursor;
++                const std::size_t end = paramJson.find('"', cursor);
++                if (end != std::string::npos) {
++                    const std::string value = paramJson.substr(cursor, end - cursor);
++                    return isValidTitleId(value) ? value : std::string{};
++                }
++            }
++        }
++        pos = paramJson.find(key, pos + key.size());
++    }
++    return {};
++}
++
++std::string findAppDir(const std::string& rootPrefix, const std::string& titleId) {
++    std::vector<std::string> candidates;
++    candidates.push_back(rootPrefix + "/app0");
++    if (!titleId.empty()) {
++        candidates.push_back(rootPrefix + "/system_ex/app/" + titleId);
++        candidates.push_back(rootPrefix + "/data/homebrew/" + titleId);
++        candidates.push_back(rootPrefix + "/mnt/sandbox/" + titleId + "_000/app0");
++    }
++    for (const std::string& candidate : candidates) {
++        if (isFile(candidate + "/eboot.bin")) {
++            return candidate;
++        }
++    }
++    return rootPrefix + "/app0";
++}
++
++StorageLayout prepareStorage(const StorageOptions& options) {
++    StorageLayout layout;
++    const std::string& prefix = options.elevation.rootPrefix;
++
++    // Capture titleId from /app0 before elevation removes the sandbox root.
++    std::string paramJson;
++    if (readSmallFile(prefix + "/app0/sce_sys/param.json", paramJson)) {
++        layout.titleId = extractTitleId(paramJson);
++    }
++
++    layout.access = elevation::request(options.elevation);
++    layout.route = elevation::path();
++
++    layout.appDir = prefix + "/app0";
++    layout.stateRoot = prefix + "/download0/fallout2";
++
++    if (layout.granted()) {
++        if (::getegid() != ::getgid()) {
++            (void)::setegid(::getgid());
++        }
++
++        layout.appDir = findAppDir(prefix, layout.titleId);
++
++        const std::string dataDir = prefix + "/data/fallout2";
++        (void)::mkdir(dataDir.c_str(), 0777);
++        if (isDirectory(dataDir)) {
++            (void)::chmod(dataDir.c_str(), 0777);
++            layout.stateRoot = dataDir;
++
++            const std::string directPrev = prefix + "/download0/fallout2";
++            const std::string sandboxPrev = layout.titleId.empty()
++                ? std::string{}
++                : prefix + "/mnt/sandbox/" + layout.titleId + "_000/download0/fallout2";
++            if (isDirectory(directPrev)) {
++                layout.previousRoot = directPrev;
++            } else if (!sandboxPrev.empty() && isDirectory(sandboxPrev)) {
++                layout.previousRoot = sandboxPrev;
++            }
++
++            if (!layout.previousRoot.empty()) {
++                layout.migration = migrateState(layout.previousRoot, layout.stateRoot);
++            }
++        }
++    }
++
++    layout.assetRoot = layout.appDir + "/fallout2";
++
++    if (options.logStream != nullptr) {
++        if (layout.migration.failed > 0) {
++            std::fprintf(options.logStream,
++                         "[f2-ps5] storage access=%s route=%s app=%s data=%s migrated=%d migration_failed=%d\n",
++                         elevation::statusName(layout.access), layout.route,
++                         layout.appDir.c_str(), layout.stateRoot.c_str(),
++                         layout.migration.copied, layout.migration.failed);
++        } else {
++            std::fprintf(options.logStream,
++                         "[f2-ps5] storage access=%s route=%s app=%s data=%s migrated=%d\n",
++                         elevation::statusName(layout.access), layout.route,
++                         layout.appDir.c_str(), layout.stateRoot.c_str(),
++                         layout.migration.copied);
++        }
++    }
++
++    return layout;
++}
++
++} // namespace fallout::ps5
+diff --git a/src/platform/ps5/storage.h b/src/platform/ps5/storage.h
+new file mode 100644
+index 0000000..fef7b50
+--- /dev/null
++++ b/src/platform/ps5/storage.h
+@@ -0,0 +1,41 @@
++/*
++ * Adapted from PS5-Lapy-JB-Daemon / ps5-native-app-boilerplate
++ * Copyright (C) 2026 BlackBearReloaded
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ */
++#ifndef FALLOUT_PLATFORM_PS5_STORAGE_H
++#define FALLOUT_PLATFORM_PS5_STORAGE_H
++
++#include <cstdio>
++#include <string>
++
++#include "platform/ps5/elevation.h"
++#include "platform/ps5/migrate.h"
++
++namespace fallout::ps5 {
++
++struct StorageOptions {
++    elevation::Options elevation;
++    FILE* logStream = stderr;
++};
++
++struct StorageLayout {
++    elevation::Status access = elevation::Status::unavailable;
++    const char* route = "none";
++    std::string titleId;
++    std::string appDir;
++    std::string assetRoot;
++    std::string stateRoot;
++    std::string previousRoot;
++    MigrationResult migration;
++
++    [[nodiscard]] bool granted() const noexcept { return access == elevation::Status::ok; }
++};
++
++[[nodiscard]] std::string extractTitleId(const std::string& paramJson);
++[[nodiscard]] std::string findAppDir(const std::string& rootPrefix, const std::string& titleId);
++[[nodiscard]] StorageLayout prepareStorage(const StorageOptions& options = {});
++
++} // namespace fallout::ps5
++
++#endif
+diff --git a/src/win32.cc b/src/win32.cc
+index 1de7603..8bd98fd 100644
+--- a/src/win32.cc
++++ b/src/win32.cc
+@@ -5,6 +5,7 @@
+ #ifdef FALLOUT_PS5
+ #include <stdio.h>
+ #include "platform/ps5/startup.h"
++#include "platform/ps5/storage.h"
+ extern "C" int sceSystemServiceHideSplashScreen(void);
+ #endif
+ 
+@@ -109,8 +110,9 @@ int main(int argc, char* argv[])
+ 
+ #ifdef FALLOUT_PS5
+     SDL_SetMainReady();
++    const ps5::StorageLayout storage = ps5::prepareStorage();
+     sceSystemServiceHideSplashScreen();
+-    if (!ps5InitializeStorage("/app0/fallout2", "/download0/fallout2")) {
++    if (!ps5InitializeStorage(storage.assetRoot.c_str(), storage.stateRoot.c_str())) {
+         return EXIT_FAILURE;
+     }
+ #endif
