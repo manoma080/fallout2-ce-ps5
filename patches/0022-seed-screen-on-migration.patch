@@ -1,0 +1,494 @@
+diff --git a/ps5/README.md b/ps5/README.md
+index 172eb43..e6cba59 100644
+--- a/ps5/README.md
++++ b/ps5/README.md
+@@ -72,7 +72,7 @@ resolution_y=1080
+ scale=2
+ ```
+ 
+-Existing values are never overwritten at startup, and the port never re-seeds those keys after startup. **Edit `[screen]` in `fallout2.cfg` only while the game is closed**: `settingsExit()` writes every registered key back from memory at shutdown, so edits made while the game is running are overwritten on exit.
++Existing values are never overwritten at startup, and the port never re-seeds those keys after startup. During the one-time migration into `/data/fallout2`, a migrated `fallout2.cfg` still holding the exact engine defaults (`resolution_x=640`, `resolution_y=480`, `scale=1`) is upgraded once in place to the recommended console values (`1920`, `1080`, `2`). **Edit `[screen]` in `fallout2.cfg` only while the game is closed**: `settingsExit()` writes every registered key back from memory at shutdown, so edits made while the game is running are overwritten on exit.
+ 
+ That default is a 960x540 logical framebuffer upscaled 2x: the same widescreen world view, interface and text twice the size of the 1920x1080 case, near the original 640x480 look. Measured with `bash ps5/test-display-scale.sh` on a 1920x1080 software-rendered surface:
+ 
+diff --git a/ps5/test-data-elevation.sh b/ps5/test-data-elevation.sh
+index 267eb25..4b2dead 100755
+--- a/ps5/test-data-elevation.sh
++++ b/ps5/test-data-elevation.sh
+@@ -30,6 +30,7 @@ done
+     ps5/tests/data_elevation_test.cc \
+     src/platform/ps5/elevation.cc \
+     src/platform/ps5/migrate.cc \
++    src/platform/ps5/screen_seed.cc \
+     src/platform/ps5/storage.cc \
+     -o "$tmp/test"
+ "$tmp/test"
+diff --git a/ps5/test-screen-seed.sh b/ps5/test-screen-seed.sh
+index 96d6c22..1f96e55 100755
+--- a/ps5/test-screen-seed.sh
++++ b/ps5/test-screen-seed.sh
+@@ -16,6 +16,7 @@ read -ra sdl_libs <<< "${SDL2_LIBS:-$(pkg-config --libs sdl2)}"
+     -Isrc -Ithird_party/fpattern/include "${sdl_cflags[@]}" \
+     ps5/tests/screen_seed_test.cc \
+     src/platform/ps5/screen_seed.cc \
++    src/platform/ps5/migrate.cc \
+     src/platform/ps5/startup.cc \
+     src/svga.cc \
+     src/draw.cc \
+@@ -66,4 +67,23 @@ run_case empty-and-case
+ test "$(grep -c 'seeded \[screen\]' "$tmp/log")" = 1
+ grep -Fq ': resolution_x=1920 resolution_y=1080 scale=2' "$tmp/log"
+ 
++run_case migrate-defaults
++test "$(grep -c 'seeded \[screen\]' "$tmp/log")" = 1
++grep -Fq 'seeded [screen] in ' "$tmp/log"
++grep -Fq ': resolution_x=1920 resolution_y=1080 scale=2' "$tmp/log"
++grep -Eq 'display logical=960x540 window=[1-9][0-9]*x[1-9][0-9]* renderer_output=[1-9][0-9]*x[1-9][0-9]*$' "$tmp/log"
++
++run_case migrate-non-default
++! grep -Fq 'seeded [screen]' "$tmp/log"
++grep -Eq 'display logical=1280x720 window=[1-9][0-9]*x[1-9][0-9]* renderer_output=[1-9][0-9]*x[1-9][0-9]*$' "$tmp/log"
++
++run_case migrate-missing-screen
++test "$(grep -c 'seeded \[screen\]' "$tmp/log")" = 1
++grep -Fq ': resolution_x=1920 resolution_y=1080 scale=2' "$tmp/log"
++grep -Eq 'display logical=960x540 window=[1-9][0-9]*x[1-9][0-9]* renderer_output=[1-9][0-9]*x[1-9][0-9]*$' "$tmp/log"
++
++run_case migrate-second-launch
++! grep -Fq 'seeded [screen]' "$tmp/log"
++grep -Eq 'display logical=640x480 window=[1-9][0-9]*x[1-9][0-9]* renderer_output=[1-9][0-9]*x[1-9][0-9]*$' "$tmp/log"
++
+ echo 'PS5 screen settings seeding and SDL software renderer tests passed'
+diff --git a/ps5/tests/screen_seed_test.cc b/ps5/tests/screen_seed_test.cc
+index d6d2c60..c84967c 100644
+--- a/ps5/tests/screen_seed_test.cc
++++ b/ps5/tests/screen_seed_test.cc
+@@ -5,13 +5,17 @@
+ #include <cstdio>
+ #include <cstdlib>
+ #include <cstring>
++#include <dirent.h>
+ #include <fcntl.h>
+ #include <string>
++#include <sys/stat.h>
+ #include <unistd.h>
++#include <vector>
+ 
+ #include "config.h"
+ #include "game.h"
+ #include "mouse.h"
++#include "platform/ps5/migrate.h"
+ #include "platform/ps5/screen_seed.h"
+ #include "platform/ps5/startup.h"
+ #include "settings.h"
+@@ -101,6 +105,38 @@ void verifyLogicalVideoMode(int expectedWidth, int expectedHeight)
+     SDL_Quit();
+ }
+ 
++void removeTree(const std::string& path)
++{
++    struct stat info{};
++    if (::lstat(path.c_str(), &info) != 0) {
++        return;
++    }
++    if (S_ISDIR(info.st_mode)) {
++        DIR* dir = ::opendir(path.c_str());
++        if (dir != nullptr) {
++            std::vector<std::string> children;
++            while (struct dirent* entry = ::readdir(dir)) {
++                if (std::strcmp(entry->d_name, ".") != 0 && std::strcmp(entry->d_name, "..") != 0) {
++                    children.emplace_back(path + "/" + entry->d_name);
++                }
++            }
++            ::closedir(dir);
++            for (const std::string& child : children) {
++                removeTree(child);
++            }
++        }
++        assert(::rmdir(path.c_str()) == 0);
++    } else {
++        assert(::unlink(path.c_str()) == 0);
++    }
++}
++
++void resetDir(const std::string& path)
++{
++    removeTree(path);
++    assert(::mkdir(path.c_str(), 0755) == 0);
++}
++
+ } // namespace
+ 
+ int main(int argc, char** argv)
+@@ -200,6 +236,145 @@ int main(int argc, char** argv)
+         writeWholeFile(cfgPath, crlfCase);
+         assert(!ps5SeedScreenSettings(cfgPath.c_str()));
+         assert(readWholeFile(cfgPath) == crlfCase);
++    } else if (mode == "migrate-defaults") {
++        const std::string legacy = state + "/legacy_defaults";
++        const std::string dest = state + "/dest_defaults";
++        resetDir(legacy);
++        resetDir(dest);
++
++        const std::string legacyCfg =
++            "[ui]\r\niface_bar_mode=1\r\n\r\n"
++            "[screen]\r\n; keep comment\r\nwindowed=0\r\nresolution_x=640 ; default width\r\n"
++            "resolution_y = 480\r\nscale=1\r\nmouse_lock=0\r\n\r\n"
++            "[sound]\r\nmusic_volume=12345\r\n";
++        const std::string expectedCfg =
++            "[ui]\r\niface_bar_mode=1\r\n\r\n"
++            "[screen]\r\n; keep comment\r\nwindowed=0\r\nresolution_x=1920 ; default width\r\n"
++            "resolution_y = 1080\r\nscale=2\r\nmouse_lock=0\r\n\r\n"
++            "[sound]\r\nmusic_volume=12345\r\n";
++        writeWholeFile(legacy + "/fallout2.cfg", legacyCfg);
++
++        const ps5::MigrationResult res = ps5::migrateState(legacy, dest);
++        assert(res.ran && res.copied == 1 && res.failed == 0);
++        assert(::access((dest + "/.migrated").c_str(), F_OK) == 0);
++        assert(readWholeFile(legacy + "/fallout2.cfg") == legacyCfg);
++
++        const std::string destCfgPath = dest + "/fallout2.cfg";
++        assert(readWholeFile(destCfgPath) == expectedCfg);
++        assert(!ps5SeedScreenSettings(destCfgPath.c_str()));
++        assert(readWholeFile(destCfgPath) == expectedCfg);
++
++        loadScreenSettingsFromCfg(destCfgPath);
++        assert(settings.screen.resolution_x == 1920);
++        assert(settings.screen.resolution_y == 1080);
++        assert(settings.screen.scale == 2);
++        verifyLogicalVideoMode(960, 540);
++    } else if (mode == "migrate-non-default") {
++        // Case A: user ran 1280x720 with scale=1 -> stays untouched.
++        {
++            const std::string legacy = state + "/legacy_1280";
++            const std::string dest = state + "/dest_1280";
++            resetDir(legacy);
++            resetDir(dest);
++            const std::string original =
++                "[ui]\niface_bar_mode=1\n\n"
++                "[screen]\n; user choice\nresolution_x=1280\nresolution_y=720\nscale=1\n\n"
++                "[sound]\nmusic_volume=12345\n";
++            writeWholeFile(legacy + "/fallout2.cfg", original);
++            const ps5::MigrationResult res = ps5::migrateState(legacy, dest);
++            assert(res.ran && res.copied == 1 && res.failed == 0);
++            const std::string destCfgPath = dest + "/fallout2.cfg";
++            assert(readWholeFile(destCfgPath) == original);
++            assert(!ps5SeedScreenSettings(destCfgPath.c_str()));
++            assert(readWholeFile(destCfgPath) == original);
++            loadScreenSettingsFromCfg(destCfgPath);
++            assert(settings.screen.resolution_x == 1280);
++            assert(settings.screen.resolution_y == 720);
++            assert(settings.screen.scale == 1);
++            verifyLogicalVideoMode(1280, 720);
++        }
++        // Case B: user ran 640x480 with scale=2 -> stays untouched.
++        {
++            const std::string legacy = state + "/legacy_640_s2";
++            const std::string dest = state + "/dest_640_s2";
++            resetDir(legacy);
++            resetDir(dest);
++            const std::string original = "[screen]\nresolution_x=640\nresolution_y=480\nscale=2\n";
++            writeWholeFile(legacy + "/fallout2.cfg", original);
++            const ps5::MigrationResult res = ps5::migrateState(legacy, dest);
++            assert(res.ran && res.copied == 1 && res.failed == 0);
++            assert(readWholeFile(dest + "/fallout2.cfg") == original);
++            assert(!ps5SeedScreenSettings((dest + "/fallout2.cfg").c_str()));
++            assert(readWholeFile(dest + "/fallout2.cfg") == original);
++        }
++        // Case C: user ran 640x600 with scale=1 -> stays untouched.
++        {
++            const std::string legacy = state + "/legacy_640_600";
++            const std::string dest = state + "/dest_640_600";
++            resetDir(legacy);
++            resetDir(dest);
++            const std::string original = "[screen]\nresolution_x=640\nresolution_y=600\nscale=1\n";
++            writeWholeFile(legacy + "/fallout2.cfg", original);
++            const ps5::MigrationResult res = ps5::migrateState(legacy, dest);
++            assert(res.ran && res.copied == 1 && res.failed == 0);
++            assert(readWholeFile(dest + "/fallout2.cfg") == original);
++            assert(!ps5SeedScreenSettings((dest + "/fallout2.cfg").c_str()));
++            assert(readWholeFile(dest + "/fallout2.cfg") == original);
++        }
++    } else if (mode == "migrate-missing-screen") {
++        // Case A: legacy config exists without [screen]; migration leaves it untouched and absent-key seeding handles it.
++        const std::string legacy = state + "/legacy_missing";
++        const std::string dest = state + "/dest_missing";
++        resetDir(legacy);
++        resetDir(dest);
++        const std::string original = "[ui]\niface_bar_mode=1\n\n[sound]\nmusic_volume=12345\n";
++        writeWholeFile(legacy + "/fallout2.cfg", original);
++
++        const ps5::MigrationResult res = ps5::migrateState(legacy, dest);
++        assert(res.ran && res.copied == 1 && res.failed == 0);
++        assert(::access((dest + "/.migrated").c_str(), F_OK) == 0);
++        const std::string destCfgPath = dest + "/fallout2.cfg";
++        assert(readWholeFile(destCfgPath) == original);
++
++        assert(ps5SeedScreenSettings(destCfgPath.c_str()));
++        loadScreenSettingsFromCfg(destCfgPath);
++        assert(settings.screen.resolution_x == 1920);
++        assert(settings.screen.resolution_y == 1080);
++        assert(settings.screen.scale == 2);
++        verifyLogicalVideoMode(960, 540);
++
++        // Case B: no legacy fallout2.cfg at all -> migration does not fabricate one.
++        const std::string legacyEmpty = state + "/legacy_nocfg";
++        const std::string destEmpty = state + "/dest_nocfg";
++        resetDir(legacyEmpty);
++        resetDir(destEmpty);
++        const ps5::MigrationResult resEmpty = ps5::migrateState(legacyEmpty, destEmpty);
++        assert(resEmpty.ran && resEmpty.copied == 0 && resEmpty.failed == 0);
++        assert(::access((destEmpty + "/.migrated").c_str(), F_OK) == 0);
++        assert(::access((destEmpty + "/fallout2.cfg").c_str(), F_OK) != 0);
++    } else if (mode == "migrate-second-launch") {
++        const std::string legacy = state + "/legacy_second";
++        const std::string dest = state + "/dest_second";
++        resetDir(legacy);
++        resetDir(dest);
++
++        const std::string defaultsCfg = "[screen]\nresolution_x=640\nresolution_y=480\nscale=1\n";
++        writeWholeFile(legacy + "/fallout2.cfg", defaultsCfg);
++        writeWholeFile(dest + "/.migrated", "1\n");
++        writeWholeFile(dest + "/fallout2.cfg", defaultsCfg);
++
++        const ps5::MigrationResult res = ps5::migrateState(legacy, dest);
++        assert(!res.ran && res.copied == 0 && res.failed == 0);
++        const std::string destCfgPath = dest + "/fallout2.cfg";
++        assert(readWholeFile(destCfgPath) == defaultsCfg);
++
++        assert(!ps5SeedScreenSettings(destCfgPath.c_str()));
++        assert(readWholeFile(destCfgPath) == defaultsCfg);
++        loadScreenSettingsFromCfg(destCfgPath);
++        assert(settings.screen.resolution_x == 640);
++        assert(settings.screen.resolution_y == 480);
++        assert(settings.screen.scale == 1);
++        verifyLogicalVideoMode(640, 480);
+     } else {
+         return 2;
+     }
+diff --git a/src/platform/ps5/migrate.cc b/src/platform/ps5/migrate.cc
+index ee02686..c6d30db 100644
+--- a/src/platform/ps5/migrate.cc
++++ b/src/platform/ps5/migrate.cc
+@@ -4,6 +4,7 @@
+  * SPDX-License-Identifier: GPL-3.0-or-later
+  */
+ #include "platform/ps5/migrate.h"
++#include "platform/ps5/screen_seed.h"
+ 
+ #include <cctype>
+ #include <cerrno>
+@@ -220,8 +221,12 @@ MigrationResult migrateState(const std::string& fromRoot, const std::string& toR
+         copyTreeRecursive(fromRoot + "/" + tree, toRoot + "/" + tree, result);
+     }
+ 
+-    if (result.failed == 0 && !writeAtomicMarker(toRoot + "/" + kMarkerName)) {
+-        ++result.failed;
++    if (result.failed == 0) {
++        if (!writeAtomicMarker(toRoot + "/" + kMarkerName)) {
++            ++result.failed;
++        } else if (cfgCopied > 0) {
++            (void)ps5SeedScreenSettingsOnMigration((toRoot + "/fallout2.cfg").c_str());
++        }
+     }
+     return result;
+ }
+diff --git a/src/platform/ps5/screen_seed.cc b/src/platform/ps5/screen_seed.cc
+index a4198f0..26a625d 100644
+--- a/src/platform/ps5/screen_seed.cc
++++ b/src/platform/ps5/screen_seed.cc
+@@ -5,6 +5,7 @@
+ #include <cstdio>
+ #include <cstring>
+ #include <fcntl.h>
++#include <limits>
+ #include <string>
+ #include <string_view>
+ #include <sys/stat.h>
+@@ -176,6 +177,38 @@ bool writeAtomic(const char* configPath, const std::string& data)
+     return true;
+ }
+ 
++bool parseExactDecimalInt(std::string_view text, int& out)
++{
++    if (text.empty()) {
++        return false;
++    }
++    if (text.size() > 1 && text.front() == '0') {
++        return false;
++    }
++    int value = 0;
++    for (const char ch : text) {
++        if (ch < '0' || ch > '9') {
++            return false;
++        }
++        const int digit = ch - '0';
++        if (value > (std::numeric_limits<int>::max() - digit) / 10) {
++            return false;
++        }
++        value = value * 10 + digit;
++    }
++    out = value;
++    return true;
++}
++
++struct ScreenKeyMatch {
++    int count = 0;
++    size_t lineIndex = 0;
++    size_t valueBegin = 0;
++    size_t valueLen = 0;
++    bool validInt = false;
++    int value = 0;
++};
++
+ } // namespace
+ 
+ bool ps5SeedScreenSettings(const char* configPath)
+@@ -300,4 +333,123 @@ bool ps5SeedScreenSettings(const char* configPath)
+     return true;
+ }
+ 
++bool ps5SeedScreenSettingsOnMigration(const char* configPath)
++{
++    if (configPath == nullptr || configPath[0] == '\0') {
++        return false;
++    }
++
++    std::string existing;
++    bool fileExists = false;
++    if (!readExistingConfig(configPath, existing, fileExists) || !fileExists) {
++        return false;
++    }
++
++    const std::vector<std::string_view> lines = splitRawLines(existing);
++
++    bool inScreen = false;
++    int screenSectionCount = 0;
++    ScreenKeyMatch resX;
++    ScreenKeyMatch resY;
++    ScreenKeyMatch scale;
++
++    for (size_t i = 0; i < lines.size(); ++i) {
++        const std::string_view clean = stripCommentAndTrim(lines[i]);
++        if (clean.empty()) {
++            continue;
++        }
++        if (clean.front() == '[') {
++            const size_t close = clean.find(']');
++            if (close != std::string_view::npos) {
++                const std::string_view section = trimWhitespace(clean.substr(1, close - 1));
++                inScreen = iequals(section, "screen");
++                if (inScreen) {
++                    ++screenSectionCount;
++                }
++                continue;
++            }
++        }
++        if (!inScreen) {
++            continue;
++        }
++
++        const std::string_view raw = lines[i];
++        const size_t commentPos = raw.find_first_of(";#");
++        const std::string_view beforeComment = (commentPos == std::string_view::npos) ? raw : raw.substr(0, commentPos);
++        const size_t eqPos = beforeComment.find('=');
++        if (eqPos == std::string_view::npos) {
++            continue;
++        }
++
++        const std::string_view key = trimWhitespace(beforeComment.substr(0, eqPos));
++        ScreenKeyMatch* target = nullptr;
++        if (iequals(key, "resolution_x")) {
++            target = &resX;
++        } else if (iequals(key, "resolution_y")) {
++            target = &resY;
++        } else if (iequals(key, "scale")) {
++            target = &scale;
++        }
++        if (target == nullptr) {
++            continue;
++        }
++
++        ++target->count;
++        target->lineIndex = i;
++        const std::string_view valRegion = beforeComment.substr(eqPos + 1);
++        const size_t startRel = valRegion.find_first_not_of(" \t\r\n");
++        if (startRel == std::string_view::npos) {
++            target->validInt = false;
++            continue;
++        }
++        const size_t endRel = valRegion.find_last_not_of(" \t\r\n");
++        target->valueBegin = eqPos + 1 + startRel;
++        target->valueLen = endRel - startRel + 1;
++        target->validInt = parseExactDecimalInt(valRegion.substr(startRel, target->valueLen), target->value);
++    }
++
++    if (screenSectionCount != 1 ||
++        resX.count != 1 || !resX.validInt || resX.value != kEngineDefaultScreenWidth ||
++        resY.count != 1 || !resY.validInt || resY.value != kEngineDefaultScreenHeight ||
++        scale.count != 1 || !scale.validInt || scale.value != kEngineDefaultScreenScale) {
++        return false;
++    }
++
++    const std::string targetWidth = std::to_string(kPs5DefaultScreenWidth);
++    const std::string targetHeight = std::to_string(kPs5DefaultScreenHeight);
++    const std::string targetScale = std::to_string(kPs5DefaultScreenScale);
++
++    std::string updated;
++    updated.reserve(existing.size() + 16);
++    for (size_t i = 0; i < lines.size(); ++i) {
++        const ScreenKeyMatch* match = nullptr;
++        const std::string* replacement = nullptr;
++        if (i == resX.lineIndex) {
++            match = &resX;
++            replacement = &targetWidth;
++        } else if (i == resY.lineIndex) {
++            match = &resY;
++            replacement = &targetHeight;
++        } else if (i == scale.lineIndex) {
++            match = &scale;
++            replacement = &targetScale;
++        }
++        if (match != nullptr) {
++            updated.append(lines[i].substr(0, match->valueBegin));
++            updated.append(*replacement);
++            updated.append(lines[i].substr(match->valueBegin + match->valueLen));
++        } else {
++            updated.append(lines[i]);
++        }
++    }
++
++    if (!writeAtomic(configPath, updated)) {
++        return false;
++    }
++
++    fprintf(stderr, "Fallout 2 CE: seeded [screen] in %s: resolution_x=%d resolution_y=%d scale=%d\n",
++            configPath, kPs5DefaultScreenWidth, kPs5DefaultScreenHeight, kPs5DefaultScreenScale);
++    return true;
++}
++
+ } // namespace fallout
+diff --git a/src/platform/ps5/screen_seed.h b/src/platform/ps5/screen_seed.h
+index 38f4e1c..ce77f3a 100644
+--- a/src/platform/ps5/screen_seed.h
++++ b/src/platform/ps5/screen_seed.h
+@@ -7,10 +7,19 @@ constexpr int kPs5DefaultScreenWidth = 1920;
+ constexpr int kPs5DefaultScreenHeight = 1080;
+ constexpr int kPs5DefaultScreenScale = 2;
+ 
++constexpr int kEngineDefaultScreenWidth = 640;
++constexpr int kEngineDefaultScreenHeight = 480;
++constexpr int kEngineDefaultScreenScale = 1;
++
+ // Seeds missing [screen] display keys in fallout2.cfg before settings load.
+ // Returns true if any missing key was written, false if nothing changed or on error.
+ bool ps5SeedScreenSettings(const char* configPath);
+ 
++// Upgrades a migrated fallout2.cfg in place when [screen] still holds the exact
++// engine defaults (resolution_x=640, resolution_y=480, scale=1).
++// Returns true if the three keys were rewritten, false if nothing changed or on error.
++bool ps5SeedScreenSettingsOnMigration(const char* configPath);
++
+ } // namespace fallout
+ 
+ #endif

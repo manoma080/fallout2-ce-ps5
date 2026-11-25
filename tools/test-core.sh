@@ -30,6 +30,7 @@ done
 grep -Fq 'ps5::prepareStorage()' "$engine/src/win32.cc"
 grep -Fq 'ps5InitializeStorage(storage.assetRoot.c_str(), storage.stateRoot.c_str())' "$engine/src/win32.cc"
 grep -Fq 'ps5SeedScreenSettings' "$engine/src/game_config.cc"
+grep -Fq 'ps5SeedScreenSettingsOnMigration' "$engine/src/platform/ps5/migrate.cc"
 
 # Vendored native tooling must exist with GPL-3.0-or-later headers and build
 # the byte-identical clean-room libc.prx on the host without external checkouts.

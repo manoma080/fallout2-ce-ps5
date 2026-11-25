@@ -259,6 +259,10 @@ resolution_y=1080
 scale=2
 ```
 
+During the one-time migration into `/data/fallout2`, a legacy `fallout2.cfg` that
+still carries the engine defaults (`640×480`, `scale=1`) is upgraded once in
+place to the recommended console values (`1920×1080`, `scale=2`).
+
 > [!WARNING]
 > **Edit `[screen]` in `fallout2.cfg` only while the game is closed.** At
 > shutdown, `settingsExit()` writes every registered key back from memory, so
@@ -491,14 +495,15 @@ before it. `tools/apply-port.sh` applies exactly this list.
 | `0019-self-contained-native-tooling.patch` | Vendors minimal non-Vulkan native tooling (`app_crt.cpp`, `ps5-native-tool`, `libc.prx` clean-room generator + manifests) under `ps5/native/`, removes `.deps/native-app` / `PS5_Vulkan` build dependencies, and trims repeated configure/runtime/link overhead. |
 | `0020-seed-screen-settings.patch` | Retires `display-override.cfg` and its reader; seeds missing `[screen]` keys (`resolution_x=1920`, `resolution_y=1080`, `scale=2`) in `fallout2.cfg` before settings load; updates staging to 14 members and adds host seeding tests. |
 | `0021-reproducible-zip.patch` | Makes `PPSA99742.zip` byte-reproducible for identical inputs using explicit `ZipInfo` metadata, fixed compression settings, and a double-pack byte-equality check in `ps5/stage.sh` without modifying on-disk mtimes. |
+| `0022-seed-screen-on-migration.patch` | Upgrades a migrated `fallout2.cfg` holding exact engine defaults (`640×480`, `scale=1`) to `1920×1080`, `scale=2` once when `.migrated` is written, extending host seeding tests. |
 | `0100-launcher-icon.patch` | Replaces the placeholder icon with the user-supplied AI-generated launcher artwork, a 512×512 RGB PNG pinned by SHA-256. |
 
 New slices take the next free `00NN` and must apply after the ones they build
 on; `0100` stays last because it only replaces launcher artwork.
 
-Reproducibility, verified on 2026-11-25 by applying the full series (`0001`–`0021`
+Reproducibility, verified on 2026-11-25 by applying the full series (`0001`–`0022`
 plus `0100`) to a fresh checkout of `df05015` and hashing the result with
-`git write-tree`: `d8285f140dc02c210b7dec0eb868b9b8d968e925`.
+`git write-tree`: `cc74ea7722c87689858949655c05ddb22a9ced43`.
 
 Design notes:
 
