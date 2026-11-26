@@ -26,6 +26,22 @@ Vendored tree digest definition:
        SHA-256 over those bytes -> `tree.sha256`, with line count ->
        `tree.file_count`.
 
+Layout rules:
+  Every rule declares its intent with exactly one of two keys:
+
+    "files": [...]   an explicit list of file names, mapped from `from`+name to
+                     `to`+name. Use this even for a single path: an omitted
+                     list used to mean "copy this exact path", which is easy to
+                     misread and silently drops the file from the digest.
+    "subtree": true  the whole tree under `from` is mapped into `to`. Only for
+                     sources that are consumed wholesale (a git checkout); the
+                     tree digest still enumerates every resulting file, so the
+                     marker widens the mapping, not the verification.
+
+  `from` is a prefix inside the source and must end with `/`, or be empty to
+  mean its root; `to` is a directory under the entry's `dest` and must end with
+  `/`. A rule with neither key is rejected.
+
   GitHub codeload tarball archives (`archive_sha256`) are kept as the download
   anchor, but codeload archives are not guaranteed byte-stable over time.
   The tree digest (`tree.sha256`) is therefore the authoritative identity: an
@@ -123,7 +139,9 @@ def resolve_layout_rules(entry: dict) -> tuple[list[tuple[str, str]], bool]:
     for rule in entry["layout"]:
         src_base = rule["from"]
         dst_base = rule["to"]
-        if "files" in rule:
+        if rule.get("subtree") is True:
+            has_wildcard = True
+        elif "files" in rule:
             for rel in rule["files"]:
                 src_rel = src_base + rel
                 dst_rel = dst_base + rel
@@ -131,8 +149,6 @@ def resolve_layout_rules(entry: dict) -> tuple[list[tuple[str, str]], bool]:
                     fail(f"pins.json: vendored[{entry['name']}] duplicate layout destination {dst_rel}")
                 seen_dests.add(dst_rel)
                 pairs.append((src_rel, dst_rel))
-        elif src_base == "" or src_base.endswith("/") or dst_base.endswith("/"):
-            has_wildcard = True
         else:
             if dst_base in seen_dests:
                 fail(f"pins.json: vendored[{entry['name']}] duplicate layout destination {dst_base}")
@@ -219,7 +235,7 @@ def validate_pins(pins: dict) -> None:
         for r_idx, rule in enumerate(layout):
             if not isinstance(rule, dict):
                 fail(f"pins.json: vendored[{name}].layout[{r_idx}] must be an object")
-            if set(rule.keys()) - {"from", "to", "files"}:
+            if set(rule.keys()) - {"from", "to", "files", "subtree"}:
                 fail(f"pins.json: vendored[{name}].layout[{r_idx}] has unknown keys")
             src_from = rule.get("from")
             dst_to = rule.get("to")
@@ -230,9 +246,25 @@ def validate_pins(pins: dict) -> None:
             dst_norm = dst_to.rstrip("/")
             if dst_norm != dest and not dst_norm.startswith(dest_prefix):
                 fail(f"pins.json: vendored[{name}].layout[{r_idx}].to ({dst_to}) is outside dest ({dest})")
-            if "files" in rule:
-                if not src_from.endswith("/") or not dst_to.endswith("/"):
-                    fail(f"pins.json: vendored[{name}].layout[{r_idx}] with 'files' requires trailing '/' on from and to")
+            has_files = "files" in rule
+            has_subtree = "subtree" in rule
+            if has_files == has_subtree:
+                fail(
+                    f"pins.json: vendored[{name}].layout[{r_idx}] must declare exactly one of "
+                    "'files' (explicit list) or 'subtree' (whole tree); an unmarked rule used to "
+                    "mean 'copy this exact path' and is now rejected"
+                )
+            if not (src_from == "" or src_from.endswith("/")) or not dst_to.endswith("/"):
+                fail(
+                    f"pins.json: vendored[{name}].layout[{r_idx}] requires a trailing '/' on from "
+                    "(or an empty from for the source root) and on to"
+                )
+            if has_subtree:
+                if rule["subtree"] is not True:
+                    fail(f"pins.json: vendored[{name}].layout[{r_idx}].subtree must be true")
+                if src_from == "" and kind != "git":
+                    fail(f"pins.json: vendored[{name}].layout[{r_idx}].subtree over a whole archive is not supported")
+            else:
                 files = rule["files"]
                 if not isinstance(files, list) or not files:
                     fail(f"pins.json: vendored[{name}].layout[{r_idx}].files must be a non-empty list")

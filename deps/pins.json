@@ -111,8 +111,11 @@
           ]
         },
         {
-          "from": "LICENSE",
-          "to": "ps5/native/LICENSE"
+          "from": "",
+          "to": "ps5/native/",
+          "files": [
+            "LICENSE"
+          ]
         }
       ],
       "tree": {
@@ -132,7 +135,8 @@
       "layout": [
         {
           "from": "",
-          "to": "ps5/.deps/lapy/PS5-Lapy-JB-Daemon-57fcc19/"
+          "to": "ps5/.deps/lapy/PS5-Lapy-JB-Daemon-57fcc19/",
+          "subtree": true
         }
       ],
       "ignore": [
