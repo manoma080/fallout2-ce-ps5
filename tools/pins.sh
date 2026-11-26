@@ -417,8 +417,19 @@ def main() -> int:
     p_f.add_argument("--engine", required=True)
     p_f.add_argument("--cache")
 
-    p_v = sub.add_parser("verify", parents=[common], help="Verify pinned engine, vendored files, and sources")
-    p_v.add_argument("--engine", required=True)
+    p_v = sub.add_parser(
+        "verify",
+        parents=[common],
+        help="Verify pinned engine, vendored files, and sources",
+        description=(
+            "Check every pinned input against the tree. The engine checkout is "
+            "required because the pinned sources and vendored files only exist "
+            "once the patch series has been applied — pass the same directory "
+            "you gave tools/build.sh: "
+            "tools/pins.sh verify --engine /path/to/fallout2-ce"
+        ),
+    )
+    p_v.add_argument("--engine", help="engine checkout to verify (required; contains the applied tree)")
     p_v.add_argument("--vendored-only", action="store_true")
 
     p_ve = sub.add_parser("verify-expect", parents=[common], help="Verify staged output against expect[]")
@@ -438,6 +449,14 @@ def main() -> int:
     if args.cmd == "fetch":
         return cmd_fetch(pins, pathlib.Path(args.engine), pathlib.Path(args.cache) if args.cache else None)
     if args.cmd == "verify":
+        if not args.engine:
+            parser.exit(
+                2,
+                "pins.sh verify: --engine is required — the pinned sources and vendored files\n"
+                "only exist after the patch series is applied. Pass the same directory you\n"
+                "built with, for example:\n"
+                "  tools/pins.sh verify --engine ./fallout2-ce\n",
+            )
         return cmd_verify(pins, root, pathlib.Path(args.engine), args.vendored_only)
     if args.cmd == "verify-expect":
         return cmd_verify_expect(pins, pathlib.Path(args.dist), pathlib.Path(args.engine) if args.engine else None)
