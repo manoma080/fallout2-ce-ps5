@@ -105,7 +105,8 @@ grep -Fq "icon_sha256=$icon_sha256" "$engine/ps5/stage.sh"
 grep -Fq 'sha256sum "$stage/sce_sys/icon0.png"' "$engine/ps5/stage.sh"
 
 # The display override file and reader are retired; display settings live in
-# fallout2.cfg ([screen] seeded on startup), leaving 14 staged ZIP members.
+# fallout2.cfg ([screen] seeded on startup), and the bundled lapy.elf helper +
+# manifest/licences bring the staged ZIP to 18 members.
 for retired in ps5/display-override.cfg src/platform/ps5/display_override.cc \
                src/platform/ps5/display_override.h ps5/test-display-override.sh \
                ps5/tests/display_override_test.cc; do
@@ -117,6 +118,13 @@ if grep -rnq --exclude-dir=.git 'display-override' "$engine"; then
 fi
 expected_member_count=$(bash "$root/tools/pins.sh" get expect.title_zip.member_count)
 grep -Fq "assert len(paths) == $expected_member_count" "$engine/ps5/stage.sh"
+grep -Fq 'build-lapy-helper.py' "$engine/ps5/build.sh"
+for staged_lapy in lapy.elf lapy-manifest.json Lapy-MIT.txt lapy-helper-GPL-3.0.txt; do
+    grep -Fq "$staged_lapy" "$engine/ps5/stage.sh" || {
+        echo "missing $staged_lapy staging in ps5/stage.sh" >&2
+        exit 1
+    }
+done
 if grep -Fq 'display-override.cfg' "$engine/ps5/stage.sh"; then
     echo 'stale display-override.cfg in ps5/stage.sh' >&2
     exit 1
