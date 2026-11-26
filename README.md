@@ -32,9 +32,9 @@ copy of Fallout 2 for the data files, and you build the title yourself.
 ## What this is
 
 The port keeps the engine's software renderer and presents it through SDL2's
-PS5 video backend and VideoOut: no GPU API, no shader pipeline, no Vulkan
-driver or RADV artifact (RADV lives outside this project), and no emulation
-layer. Game logic, file formats, scripts and saves are the stock Community
+PS5 video backend and VideoOut: no GPU API, no shader pipeline, and no
+emulation layer. Game logic, file formats, scripts and saves are the stock
+Community
 Edition code; the patches add a PS5 platform layer, a controller-to-mouse input
 adapter and package staging.
 
@@ -52,8 +52,8 @@ hardware. Expect to be the first person to boot it.
 | --- | --- |
 | Console | PS5 that can run homebrew titles through a payload/loader. No exploit is included or described here. |
 | Payload SDK | `ps5-payload-dev/sdk` at `611893fc25ef3e138f5bc2c90d829d8b58174cd2` (v0.42-derived), supplied as a prepared `ps5-payload-sdk` directory. The stock v0.50 SDK is **not** a supported substitute. |
-| Native tooling | Minimal non-Vulkan CRT, host converter (`ps5-native-tool` sources), clean-room `libc.prx` generator, and `build-lapy-helper.py` fetched into `ps5/native/` by `tools/pins.sh fetch` from [`manoma080/ps5-native-app-boilerplate@44ae1dab`](https://github.com/manoma080/ps5-native-app-boilerplate/tree/44ae1dab529654eac795d2a7c4f5a0425102b8d7) (`GPL-3.0-or-later`; see [NOTICE.md](NOTICE.md) for provenance). No external `PS5_Vulkan` checkout is required and no Vulkan driver is built or linked. |
-| Build host | Linux x86-64 (Ubuntu 24.04 with Clang/LLVM 18, `lld-18`, `libclang-rt-18-dev`, CMake, Ninja; or an equivalent Linux container such as `ps5-ce-build:fc44-link`; no Vulkan driver or RADV required). |
+| Native tooling | Minimal native CRT, host converter (`ps5-native-tool` sources), clean-room `libc.prx` generator, and `build-lapy-helper.py` fetched into `ps5/native/` by `tools/pins.sh fetch` from [`manoma080/ps5-native-app-boilerplate@44ae1dab`](https://github.com/manoma080/ps5-native-app-boilerplate/tree/44ae1dab529654eac795d2a7c4f5a0425102b8d7) (`GPL-3.0-or-later`; see [NOTICE.md](NOTICE.md) for provenance). |
+| Build host | Linux x86-64 (Ubuntu 24.04 with Clang/LLVM 18, `lld-18`, `libclang-rt-18-dev`, CMake, Ninja; or an equivalent Linux container such as `ps5-ce-build:fc44-link`). |
 | Host tools | `git`, `curl`, `wget`, `python3` (3.8+), `cmake`, `ninja`, `zip`, `unzip`, `sha256sum`, Clang/LLVM 18, ~10 GB free disk. |
 | Game data | Your own Fallout 2 installation. See the next section. |
 
@@ -107,10 +107,10 @@ bash tools/apply-port.sh ../fallout2-ce
 
 Now provision and build from the single pin manifest ([`deps/pins.json`](deps/pins.json))
 and shared OS dependency list ([`deps/apt-packages.txt`](deps/apt-packages.txt)).
-This title uses SDL2 software rendering — no Vulkan driver or RADV artifact is
-part of the build, and `tools/pins.sh fetch` downloads the minimal non-Vulkan
-native tooling (`app_crt.cpp`, `ps5-native-tool`, and the `libc.prx` generator)
-from [`manoma080/ps5-native-app-boilerplate`](https://github.com/manoma080/ps5-native-app-boilerplate)
+This title renders with SDL2's software renderer into VideoOut, and
+`tools/pins.sh fetch` downloads the minimal native tooling (`app_crt.cpp`,
+`ps5-native-tool`, and the `libc.prx` generator) from
+[`manoma080/ps5-native-app-boilerplate`](https://github.com/manoma080/ps5-native-app-boilerplate)
 at `44ae1dab529654eac795d2a7c4f5a0425102b8d7` under `GPL-3.0-or-later` (see
 [NOTICE.md](NOTICE.md) for provenance), writes its manifest to
 `ps5/.deps/ps5-native-app-boilerplate.manifest`, and verifies the materialised
@@ -572,13 +572,14 @@ New slices take the next free `00NN` and must apply after the ones they build on
 
 Reproducibility, verified on 2026-11-26 by applying the full 19-patch series
 to a fresh checkout of `df05015` and hashing the result with `git write-tree`:
-`202ed6ef19971841d95f025b91e100c38ab1f84a`.
+`1ed9ba94a899b3c9013a0dd10a74d02c4d1f9b99`.
 
 Design notes:
 
 - Software rendering is deliberate. Presenting a CPU-rendered framebuffer
-  follows the OpenRCT2 PS5 port's findings; adding GL or Vulkan only to upload
-  and scale a 640×480 surface buys nothing on this hardware.
+  through SDL2's software renderer and VideoOut follows the OpenRCT2 PS5
+  port's findings; adding a GPU API only to upload and scale a 640×480 surface
+  buys nothing on this hardware.
 - Device polling is separated from portable controller logic so the mapping can
   be tested on Linux with a virtual game controller.
 - The title is packaged as a folder ZIP; user data and saves never enter the
