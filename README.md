@@ -108,44 +108,50 @@ and the launcher icon all arrive through them. It refuses a checkout that is not
 the pin or that already has local changes, so a failed run leaves you with a
 pristine tree to retry.
 
-Now provision the pinned cross-build inputs. This title uses SDL2 software
-rendering — no Vulkan driver or RADV artifact is part of the build, and the
-minimal non-Vulkan native tooling (`app_crt.cpp`, `ps5-native-tool`, and the
-`libc.prx` generator) is vendored under `ps5/native/` and built from source
-during `ps5/build.sh`. You only supply the prepared `ps5-payload-sdk` directory
-and the pinned SDL2 / zlib sources. On Ubuntu 24.04 (used by
-`.github/workflows/build-title.yml`), you can assemble the SDK directly from
-its public upstream commit and v0.42 base archive and build directly on the
-host:
+Now provision and build from the single pin manifest ([`deps/pins.json`](deps/pins.json))
+and shared OS dependency list ([`deps/apt-packages.txt`](deps/apt-packages.txt)).
+This title uses SDL2 software rendering — no Vulkan driver or RADV artifact is
+part of the build, and the minimal non-Vulkan native tooling (`app_crt.cpp`,
+`ps5-native-tool`, and the `libc.prx` generator) is vendored under `ps5/native/`
+and built from source during `ps5/build.sh`.
+
+The recommended way to reproduce the exact CI build locally is via the root
+`Dockerfile` and `tools/build-local.sh`, which builds/reuses a tagged Ubuntu
+24.04 container image and runs `tools/build.sh` inside it:
 
 ```bash
-# Install Ubuntu 24.04 host + LLVM 18 toolchain:
-#   sudo apt-get install -y build-essential cmake ninja-build git curl wget \
-#     ca-certificates patch python3 zip unzip pkg-config \
-#     clang-18 lld-18 llvm-18 libclang-rt-18-dev
-#
-# Provision ps5/.deps/ps5-payload-sdk (from ps5-payload-dev/sdk@611893fc + v0.42),
-# SDL.tar.gz (SHA-256 verified + ps5/patches/sdl/*.patch), and zlib@51b7f2ab,
-# then run directly inside the applied engine checkout:
-bash ps5/build.sh
-bash ps5/stage.sh ../dist
+# Inspect all pinned inputs and expected output digests:
+bash tools/pins.sh show
+
+# Build inside the pinned Ubuntu 24.04 Docker environment (writes ./dist/PPSA99742.zip):
+bash tools/build-local.sh
+```
+
+Or on an Ubuntu 24.04 host directly (with the packages from `deps/apt-packages.txt`
+installed), run the shared entry point `tools/build.sh`:
+
+```bash
+sudo xargs -a <(grep -Ev '^[[:space:]]*(#|$)' deps/apt-packages.txt) \
+  apt-get install -y --no-install-recommends
+bash tools/build.sh --out ../dist
 ```
 
 If you prefer an offline container build with `ps5-ce-build:fc44-link`, see
 [`../fallout2-ce/ps5/README.md`](../fallout2-ce/ps5/README.md) (added by patch
 0001 and updated in 0019).
 
-Pinned inputs the build verifies before it links:
+Pinned inputs in [`deps/pins.json`](deps/pins.json) that `tools/pins.sh verify`
+checks before linking:
 
 | Input | Pin | Checked by |
 | --- | --- | --- |
-| engine | `df05015d97fed0b2c00ae7d3b13d0cd8711490a7` | `apply-port.sh`, `test-core.sh` |
-| payload SDK | `611893fc25ef3e138f5bc2c90d829d8b58174cd2` | `setup-sdk.sh`, `ps5/build.sh` reads `.ps5-sdk-revision` |
-| SDL fork | `ee4c47dc0d617b3bc8f35108f9956baf228a1322` | tarball SHA-256 `869cf9d2…34dd31` |
-| zlib | `v1.3.1` (`51b7f2ab…f9daf`) | `ps5/build.sh` |
-| native tooling | vendored in `ps5/native/` (`mihawk-99/PS5_Vulkan@7f492b4c`) | compiled by `ps5/build.sh` |
-| `libc.prx` | SHA-256 `e6ff45d16adf687855cc3b33b0c8a4132b6504360b221e0a34c7e99fb3ba0036` | `rebuild-libc.sh`, `ps5/stage.sh` |
-| CI runner | GitHub-hosted `ubuntu-latest` (Ubuntu 24.04 + LLVM 18) | `.github/workflows/build-title.yml` |
+| engine | `df05015d97fed0b2c00ae7d3b13d0cd8711490a7` | `apply-port.sh`, `pins.sh`, `test-core.sh` |
+| payload SDK | `611893fc25ef3e138f5bc2c90d829d8b58174cd2` | `pins.sh`, `setup-sdk.sh`, `ps5/build.sh` |
+| SDL fork | `ee4c47dc0d617b3bc8f35108f9956baf228a1322` | `pins.sh` (tarball SHA-256 `869cf9d2…34dd31`) |
+| zlib | `v1.3.1` (`51b7f2ab…f9daf`) | `pins.sh`, `ps5/build.sh` |
+| native tooling | vendored in `ps5/native/` (`mihawk-99/PS5_Vulkan@7f492b4c`) | `pins.sh verify`, compiled by `ps5/build.sh` |
+| `libc.prx` | SHA-256 `e6ff45d16adf687855cc3b33b0c8a4132b6504360b221e0a34c7e99fb3ba0036` | `rebuild-libc.sh`, `ps5/stage.sh`, `pins.sh verify-expect` |
+| CI runner | GitHub-hosted `ubuntu-24.04` running `Dockerfile` | `.github/workflows/build-title.yml` |
 
 `ps5/stage.sh OUTDIR` writes `OUTDIR/PPSA99742/…`, packs
 `OUTDIR/PPSA99742.zip`, validates the SELF, re-extracts it and compares every
@@ -416,14 +422,14 @@ So the deal is simple:
 - If someone asks for a copy, send them this repository and let them build it.
 
 The optional `Build title ZIP` workflow exists for exactly this: a GitHub-hosted
-`ubuntu-latest` runner fetches and verifies the pinned public inputs by SHA,
-builds and stages the package, prints its SHA-256, and uploads it for 1 day as
-an artifact named `…PERSONAL-USE-ONLY-DO-NOT-REDISTRIBUTE` for the person who
-triggered it. The workflow has a prominent step summary saying the same thing,
-is restricted to `workflow_dispatch`, and never creates a GitHub Release or
-attaches a binary to one. The runner caches apt package archives and index lists
-keyed on `.github/apt-packages.txt`, and a cold or evicted cache simply takes
-longer while producing the same build.
+`ubuntu-24.04` runner builds the same `Dockerfile` image from
+`deps/apt-packages.txt`, runs `tools/build-local.sh` (which fetches and verifies
+all inputs from `deps/pins.json`), prints the package SHA-256, and uploads it
+for 1 day as an artifact named `…PERSONAL-USE-ONLY-DO-NOT-REDISTRIBUTE` for the
+person who triggered it. The workflow has a prominent step summary saying the
+same thing, is restricted to `workflow_dispatch`, and never creates a GitHub
+Release or attaches a binary to one. Docker Buildx layer caching speeds up
+repeat builds without changing the build output.
 
 ## Troubleshooting
 

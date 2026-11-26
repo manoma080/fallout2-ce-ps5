@@ -1,21 +1,8 @@
 name: Build title ZIP (personal use only — do not redistribute)
 
-# Manual GitHub-hosted build of the PS5 title package on Ubuntu.
-#
-# HOW THIS WORKS ON UBUNTU: `ps5/build.sh` needs a C++20 host compiler, CMake,
-# Ninja, Clang/LLVM 18 + LLD 18 + compiler-rt builtins (used by `ps5/tools/ps5-cc`
-# and `ps5/tools/ps5-link` together with the SDK's `prospero-lld` wrapper), and
-# the pinned `ps5-payload-sdk` (`611893fc25ef3e138f5bc2c90d829d8b58174cd2`),
-# which is assembled from its public upstream commit and the v0.42 base release.
-# Minimal non-Vulkan native tooling (CRT, host converter, libc.prx generator) is
-# vendored under `ps5/native/`. No self-hosted runner, no Fedora image, and no
-# Vulkan/RADV checkout are required.
-#
-# OFFLINE / PINNING GUARANTEE: previously the build ran inside a pre-provisioned
-# Fedora container with `docker run --network none`. On `ubuntu-latest` without
-# Docker, that guarantee is replaced by fetching every external input upfront
-# and verifying its exact git commit SHA or SHA-256 digest before `ps5/build.sh`
-# or `ps5/stage.sh` runs (neither script performs network access).
+# Manual GitHub-hosted build of the PS5 title package inside the pinned
+# Ubuntu 24.04 Docker environment defined by Dockerfile, deps/apt-packages.txt,
+# and deps/pins.json.
 #
 # LICENSING: the resulting package combines Sustainable Use License 1.0 engine
 # code with GPL-3.0 runtime code. It may be built and used for personal,
@@ -33,187 +20,54 @@ concurrency:
   group: fallout2-ce-ps5-title-build
   cancel-in-progress: false
 
-env:
-  ENGINE_PIN: df05015d97fed0b2c00ae7d3b13d0cd8711490a7
-  SDK_PIN: 611893fc25ef3e138f5bc2c90d829d8b58174cd2
-  SDK_V042_URL: https://github.com/ps5-payload-dev/sdk/releases/download/v0.42/ps5-payload-sdk.zip
-  SDK_V042_SHA256: 8cfbc7cd5811e719eb4f0c47eea668d3dc7b40bc8ab11c4a5031d40c23ec02da
-  SDL_PIN: ee4c47dc0d617b3bc8f35108f9956baf228a1322
-  SDL_SHA256: 869cf9d26ae7ff9f73c05762f0a5cc988655d90bd7ce9167c4d4e0d76634dd31
-  ZLIB_PIN: 51b7f2abdade71cd9bb0e7a373ef2610ec6f9daf
-  LIBC_SHA256: e6ff45d16adf687855cc3b33b0c8a4132b6504360b221e0a34c7e99fb3ba0036
-
 jobs:
   build:
     name: Cross-build and stage PPSA99742.zip (personal use only)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
           persist-credentials: false
 
-      # Cache only apt package archives and index lists — never /usr, the
-      # compiler install tree, or .deps. GitHub evicts caches after ~7 days
-      # unused and enforces a repository size cap, so a cache miss must stay
-      # fully correct: this cache is strictly a speedup, never a requirement.
-      - name: Prepare apt cache directories
-        run: |
-          set -euo pipefail
-          sudo mkdir -p /var/cache/apt/archives/partial /var/lib/apt/lists/partial
-          sudo chown -R "$(id -u):$(id -g)" /var/cache/apt/archives /var/lib/apt/lists
+      - name: Compute pinned image tag
+        id: image
+        run: echo "tag=$(bash tools/build-local.sh --print-image-tag)" >> "$GITHUB_OUTPUT"
 
-      - name: Cache apt archives and index lists
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      # The previous host apt-archive actions/cache step is dropped because the
+      # entire apt toolchain is baked into the Dockerfile image and cached via
+      # Docker Buildx GHA layer cache below.
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+
+      - name: Build pinned toolchain image
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
-          path: |
-            /var/cache/apt/archives
-            /var/lib/apt/lists
-          key: apt-deps-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/apt-packages.txt') }}
+          context: .
+          file: Dockerfile
+          load: true
+          tags: ${{ steps.image.outputs.tag }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
 
-      - name: Install build dependencies
+      - name: Build and stage title package inside pinned container
         run: |
           set -euo pipefail
-          sudo mkdir -p /var/cache/apt/archives/partial /var/lib/apt/lists/partial
-          sudo chown _apt:root /var/cache/apt/archives/partial /var/lib/apt/lists/partial
-          sudo chmod 0700 /var/cache/apt/archives/partial /var/lib/apt/lists/partial
-          if [ -d /var/lib/apt/lists/auxfiles ]; then
-            sudo chown -R _apt:root /var/lib/apt/lists/auxfiles
-          fi
-          sudo apt-get update
-          mapfile -t apt_packages < <(grep -Ev '^[[:space:]]*(#|$)' .github/apt-packages.txt)
-          test "${#apt_packages[@]}" -gt 0
-          sudo apt-get install -y --no-install-recommends \
-            -o APT::Keep-Downloaded-Packages=true \
-            "${apt_packages[@]}"
-          sudo rm -rf \
-            /var/cache/apt/archives/lock \
-            /var/cache/apt/archives/partial/* \
-            /var/lib/apt/lists/lock \
-            /var/lib/apt/lists/partial/*
-          sudo chown -R "$(id -u):$(id -g)" /var/cache/apt/archives /var/lib/apt/lists
-          du -sh /var/cache/apt/archives /var/lib/apt/lists
-          clang-18 --version
-          ld.lld-18 --version
-          cmake --version
-          ninja --version
+          bash tools/build-local.sh \
+            --cache "$RUNNER_TEMP/cache" \
+            --out "$RUNNER_TEMP/dist"
 
-      - name: Fetch pinned engine and apply port patches
+      - name: Inspect and summarize output
         run: |
           set -euo pipefail
-          engine="$RUNNER_TEMP/fallout2-ce"
-          rm -rf "$engine"
-          git init -q "$engine"
-          git -C "$engine" fetch -q --depth 1 \
-            https://github.com/fallout2-ce/fallout2-ce.git "$ENGINE_PIN"
-          git -C "$engine" checkout -q --detach FETCH_HEAD
-          test "$(git -C "$engine" rev-parse HEAD)" = "$ENGINE_PIN"
-          bash tools/apply-port.sh "$engine"
-          echo "ENGINE=$engine" >> "$GITHUB_ENV"
-
-      - name: Fetch and verify pinned cross-build inputs
-        run: |
-          set -euo pipefail
-          p="$ENGINE/ps5"
-          s="$p/.deps/src"
-          sdk_src="$RUNNER_TEMP/sdk-src"
-          sdk_cache="$RUNNER_TEMP/sdk-cache"
-          rm -rf "$sdk_src" "$sdk_cache" "$p/.deps"
-          mkdir -p "$p/.deps" "$s" "$sdk_src" "$sdk_cache"
-
-          # 1. Pinned ps5-payload-dev/sdk commit + v0.42 base binaries
-          git init -q "$sdk_src"
-          git -C "$sdk_src" fetch -q --depth 1 \
-            https://github.com/ps5-payload-dev/sdk.git "$SDK_PIN"
-          git -C "$sdk_src" checkout -q --detach FETCH_HEAD
-          test "$(git -C "$sdk_src" rev-parse HEAD)" = "$SDK_PIN"
-          curl -fLSs -o "$sdk_cache/ps5-payload-sdk.zip" "$SDK_V042_URL"
-          printf '%s  %s\n' "$SDK_V042_SHA256" "$sdk_cache/ps5-payload-sdk.zip" | sha256sum -c
-          bash "$sdk_src/platform/tools/setup-sdk.sh" \
-            "$p/.deps/ps5-payload-sdk" "$SDK_PIN" "$sdk_cache"
-          test "$(<"$p/.deps/ps5-payload-sdk/.ps5-sdk-revision")" = "$SDK_PIN"
-
-          # 2. Pinned SDL fork tarball (SHA-256 verified) + port SDL patches
-          curl -fLSs -o "$s/SDL.tar.gz" \
-            "https://codeload.github.com/ps5-payload-dev/SDL/tar.gz/$SDL_PIN"
-          printf '%s  %s\n' "$SDL_SHA256" "$s/SDL.tar.gz" | sha256sum -c
-          sdl="$s/SDL-$SDL_PIN"
-          tar -xf "$s/SDL.tar.gz" --exclude='*/android-project-ant' -C "$s"
-          for f in "$p"/patches/sdl/*.patch; do
-            patch --batch -d "$sdl" -p1 < "$f"
-          done
-          touch "$sdl/.fallout-patched"
-
-          # 3. Pinned zlib commit
-          git init -q "$s/zlib"
-          git -C "$s/zlib" fetch -q --depth 1 \
-            https://github.com/madler/zlib.git "$ZLIB_PIN"
-          git -C "$s/zlib" checkout -q --detach FETCH_HEAD
-          test "$(git -C "$s/zlib" rev-parse HEAD)" = "$ZLIB_PIN"
-
-      - name: Cross-build title
-        run: |
-          set -euo pipefail
-          cd "$ENGINE"
-          bash ps5/build.sh
-
-      - name: Stage, verify and hash the title package
-        run: |
-          set -euo pipefail
-          cd "$ENGINE"
-          rm -rf "$RUNNER_TEMP/dist"
-          bash ps5/stage.sh "$RUNNER_TEMP/dist"
-          zip="$RUNNER_TEMP/dist/PPSA99742.zip"
-          test -s "$zip"
-          (cd "$RUNNER_TEMP/dist" && sha256sum -c PPSA99742.zip.sha256)
-          cat "$RUNNER_TEMP/dist/self-inspect.txt"
-          grep -Fx 'integrity: valid' "$RUNNER_TEMP/dist/self-inspect.txt"
-          python3 - <<'PY'
-          import hashlib, json, os, struct, zipfile
-
-          data = open("ps5/sce_sys/icon0.png", "rb").read()
-          assert data[:16] == b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"
-          assert struct.unpack_from(">II", data, 16) == (512, 512)
-          assert data[24:26] == b"\x08\x02", "expected 8-bit RGB"
-          assert hashlib.sha256(data).hexdigest() == \
-              "7a6720c5ad6f08a641b9fd996682e438d59b15d73e8e0b7e9a8b9b262956edf4"
-
-          z = zipfile.ZipFile(os.environ["RUNNER_TEMP"] + "/dist/PPSA99742.zip")
-          expected_members = {
-              "PPSA99742/eboot.bin",
-              "PPSA99742/sce_module/libc.prx",
-              "PPSA99742/sce_sys/param.json",
-              "PPSA99742/sce_sys/icon0.png",
-              "PPSA99742/fallout2/control-override.cfg",
-              "PPSA99742/licenses/Fallout2-CE.txt",
-              "PPSA99742/licenses/OpenRCT2-PS5.txt",
-              "PPSA99742/licenses/ps5-native-tooling.txt",
-              "PPSA99742/licenses/SDL2.txt",
-              "PPSA99742/licenses/zlib.txt",
-              "PPSA99742/licenses/fpattern.txt",
-              "PPSA99742/licenses/lodepng.txt",
-              "PPSA99742/licenses/stb_vorbis.txt",
-              "PPSA99742/licenses/NOTICES.md",
-          }
-          names = set(z.namelist())
-          assert len(z.namelist()) == 14 and names == expected_members, names
-          assert not any(n.lower().endswith((".dat", ".exe", ".dll")) for n in names), names
-          assert hashlib.sha256(z.read("PPSA99742/sce_module/libc.prx")).hexdigest() == \
-              os.environ["LIBC_SHA256"]
-          assert hashlib.sha256(z.read("PPSA99742/sce_sys/icon0.png")).hexdigest() == \
-              "7a6720c5ad6f08a641b9fd996682e438d59b15d73e8e0b7e9a8b9b262956edf4"
-          param = json.loads(z.read("PPSA99742/sce_sys/param.json"))
-          assert param["localizedParameters"]["en-US"]["titleName"] == "Fallout 2 CE"
-          PY
-          ls -l "$RUNNER_TEMP/dist"
+          title_id=$(bash tools/pins.sh get expect.title_zip.title_id)
+          dist="$RUNNER_TEMP/dist"
+          cat "$dist/self-inspect.txt"
+          ls -l "$dist"
           sha256sum \
-            "$RUNNER_TEMP/dist/PPSA99742/eboot.bin" \
-            "$RUNNER_TEMP/dist/PPSA99742/sce_module/libc.prx" \
-            "$zip"
-
-      - name: Personal-use warning
-        run: |
-          set -euo pipefail
+            "$dist/$title_id/eboot.bin" \
+            "$dist/$title_id/sce_module/libc.prx" \
+            "$dist/$title_id.zip"
           {
             echo "## Personal use only — do not redistribute"
             echo
@@ -227,12 +81,12 @@ jobs:
             echo "- Do not share the ZIP, its contents or this artifact with anyone."
             echo "- No prebuilt binary is distributed by this repository."
             echo
-            echo "Package SHA-256:"
+            echo "Package SHA-256 (pins from \`deps/pins.json\`):"
             echo '```'
             sha256sum \
-              "$RUNNER_TEMP/dist/PPSA99742/eboot.bin" \
-              "$RUNNER_TEMP/dist/PPSA99742/sce_module/libc.prx" \
-              "$RUNNER_TEMP/dist/PPSA99742.zip"
+              "$dist/$title_id/eboot.bin" \
+              "$dist/$title_id/sce_module/libc.prx" \
+              "$dist/$title_id.zip"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 

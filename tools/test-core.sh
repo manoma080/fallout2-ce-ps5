@@ -34,36 +34,18 @@ grep -Fq 'ps5SeedScreenSettingsOnMigration' "$engine/src/platform/ps5/migrate.cc
 
 # Vendored native tooling must exist with GPL-3.0-or-later headers and build
 # the byte-identical clean-room libc.prx on the host without external checkouts.
-native_files=(
-    LICENSE
-    app_crt.cpp
-    app-symbols.map
-    ps5-pie.ld
-    hash.hpp
-    elf_object.hpp
-    elf_object.cpp
-    sce_module_writer.hpp
-    sce_module_writer.cpp
-    self_container.hpp
-    self_container.cpp
-    native_app_builder.cpp
-    libc_builder.cpp
-    build-host-tools.sh
-    rebuild-libc.sh
-    runtime/api-surface.txt
-    runtime/imports.txt
-    runtime/libc.prx.sha256
-)
-for rel in "${native_files[@]}"; do
-    test -f "$engine/ps5/native/$rel" || { echo "missing ps5/native/$rel" >&2; exit 1; }
-    if [[ $rel != LICENSE && $rel != runtime/libc.prx.sha256 ]]; then
-        grep -Fq 'SPDX-License-Identifier: GPL-3.0-or-later' "$engine/ps5/native/$rel" || {
-            echo "missing SPDX header in ps5/native/$rel" >&2
+bash "$root/tools/pins.sh" show >/dev/null
+bash "$root/tools/pins.sh" verify --engine "$engine" --vendored-only
+while IFS=$'\t' read -r rel _sha license spdx; do
+    test -f "$engine/$rel" || { echo "missing $rel" >&2; exit 1; }
+    if [[ $spdx == 1 ]]; then
+        grep -Fq "SPDX-License-Identifier: $license" "$engine/$rel" || {
+            echo "missing SPDX header in $rel" >&2
             exit 1
         }
     fi
-done
-libc_sha256=e6ff45d16adf687855cc3b33b0c8a4132b6504360b221e0a34c7e99fb3ba0036
+done < <(bash "$root/tools/pins.sh" get vendored.rows)
+libc_sha256=$(bash "$root/tools/pins.sh" get expect.libc.prx.sha256)
 grep -Fxq "$libc_sha256 *libc.prx" "$engine/ps5/native/runtime/libc.prx.sha256"
 tmp_native=$(mktemp -d)
 trap 'rm -rf -- "$tmp_native"' EXIT
@@ -75,16 +57,19 @@ grep -Fq 'libc.prx.sha256' "$engine/ps5/stage.sh"
 grep -Fq 'ps5-native-tooling.txt' "$engine/ps5/stage.sh"
 
 # App identity: neutral name, no "core test" wording anywhere in the staged tree.
-python3 - "$engine/ps5/sce_sys/param.json" <<'PY'
+expected_title_id=$(bash "$root/tools/pins.sh" get expect.title_zip.title_id)
+expected_content_id=$(bash "$root/tools/pins.sh" get expect.title_zip.content_id)
+expected_title_name=$(bash "$root/tools/pins.sh" get expect.title_zip.title_name)
+python3 - "$engine/ps5/sce_sys/param.json" "$expected_title_id" "$expected_content_id" "$expected_title_name" <<'PY'
 import json
 import sys
 
 with open(sys.argv[1], encoding="utf-8") as handle:
     param = json.load(handle)
 name = param["localizedParameters"]["en-US"]["titleName"]
-assert name == "Fallout 2 CE", name
-assert param["titleId"] == "PPSA99742"
-assert param["contentId"] == "UP9000-PPSA99742_00-FALLOUT2CEPS5000"
+assert name == sys.argv[4], name
+assert param["titleId"] == sys.argv[2]
+assert param["contentId"] == sys.argv[3]
 PY
 if grep -rIq 'core test' "$engine/ps5"; then
     echo 'stale "core test" wording in the generated ps5 tree' >&2
@@ -94,7 +79,7 @@ fi
 # The launcher icon is user-supplied generated artwork: an exact 512x512 8-bit
 # RGB PNG with a pinned SHA-256. The staging script pins the same digest and
 # re-checks the copy it puts in the title, so the shipped icon is that file.
-icon_sha256=7a6720c5ad6f08a641b9fd996682e438d59b15d73e8e0b7e9a8b9b262956edf4
+icon_sha256=$(bash "$root/tools/pins.sh" get expect.icon0.png.sha256)
 python3 - "$engine/ps5/sce_sys/icon0.png" "$icon_sha256" <<'PY'
 from pathlib import Path
 import hashlib
@@ -123,7 +108,8 @@ if grep -rnq --exclude-dir=.git 'display-override' "$engine"; then
     echo 'stale display-override reference in applied engine tree' >&2
     exit 1
 fi
-grep -Fq 'assert len(paths) == 14' "$engine/ps5/stage.sh"
+expected_member_count=$(bash "$root/tools/pins.sh" get expect.title_zip.member_count)
+grep -Fq "assert len(paths) == $expected_member_count" "$engine/ps5/stage.sh"
 if grep -Fq 'display-override.cfg' "$engine/ps5/stage.sh"; then
     echo 'stale display-override.cfg in ps5/stage.sh' >&2
     exit 1

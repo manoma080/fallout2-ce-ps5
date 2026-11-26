@@ -1,0 +1,19 @@
+# Shared OS dependency list read by Dockerfile, .github/workflows/build-title.yml,
+# and local scripts. One apt package per line; editing this file invalidates the
+# Docker image tag and CI build cache.
+build-essential
+cmake
+ninja-build
+git
+curl
+wget
+ca-certificates
+patch
+python3
+zip
+unzip
+pkg-config
+clang-18
+lld-18
+llvm-18
+libclang-rt-18-dev

@@ -34,16 +34,7 @@ jobs:
             libsdl2-dev zlib1g-dev python3 g++ git
 
       - name: Fetch the pinned engine
-        run: |
-          set -euo pipefail
-          dir="$RUNNER_TEMP/fallout2-ce"
-          git init -q "$dir"
-          git -C "$dir" fetch -q --depth 1 \
-            https://github.com/fallout2-ce/fallout2-ce.git \
-            df05015d97fed0b2c00ae7d3b13d0cd8711490a7
-          git -C "$dir" checkout -q --detach FETCH_HEAD
-          test "$(git -C "$dir" rev-parse HEAD)" = \
-            df05015d97fed0b2c00ae7d3b13d0cd8711490a7
+        run: bash tools/pins.sh fetch-engine --dest "$RUNNER_TEMP/fallout2-ce"
 
       - name: Apply the patch series and run host regressions
         run: bash tools/test-core.sh "$RUNNER_TEMP/fallout2-ce"

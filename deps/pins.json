@@ -1,0 +1,209 @@
+{
+  "schema_version": 1,
+  "toolchain": {
+    "base_image": "ubuntu:24.04",
+    "apt_packages": "deps/apt-packages.txt"
+  },
+  "sources": [
+    {
+      "name": "fallout2-ce",
+      "kind": "git",
+      "url": "https://github.com/fallout2-ce/fallout2-ce.git",
+      "pin": "df05015d97fed0b2c00ae7d3b13d0cd8711490a7",
+      "sha256": null,
+      "dest": null,
+      "license": "Sustainable Use License 1.0"
+    },
+    {
+      "name": "ps5-payload-sdk",
+      "kind": "sdk-git",
+      "url": "https://github.com/ps5-payload-dev/sdk.git",
+      "pin": "611893fc25ef3e138f5bc2c90d829d8b58174cd2",
+      "sha256": null,
+      "dest": "ps5/.deps/ps5-payload-sdk",
+      "license": "GPL-3.0"
+    },
+    {
+      "name": "ps5-payload-sdk-base",
+      "kind": "archive",
+      "url": "https://github.com/ps5-payload-dev/sdk/releases/download/v0.42/ps5-payload-sdk.zip",
+      "pin": "v0.42",
+      "sha256": "8cfbc7cd5811e719eb4f0c47eea668d3dc7b40bc8ab11c4a5031d40c23ec02da",
+      "dest": "ps5/.deps/cache/ps5-payload-sdk.zip",
+      "license": "GPL-3.0"
+    },
+    {
+      "name": "SDL",
+      "kind": "tarball",
+      "url": "https://codeload.github.com/ps5-payload-dev/SDL/tar.gz/ee4c47dc0d617b3bc8f35108f9956baf228a1322",
+      "pin": "ee4c47dc0d617b3bc8f35108f9956baf228a1322",
+      "sha256": "869cf9d26ae7ff9f73c05762f0a5cc988655d90bd7ce9167c4d4e0d76634dd31",
+      "dest": "ps5/.deps/src/SDL-ee4c47dc0d617b3bc8f35108f9956baf228a1322",
+      "archive": "ps5/.deps/src/SDL.tar.gz",
+      "license": "zlib"
+    },
+    {
+      "name": "zlib",
+      "kind": "git",
+      "url": "https://github.com/madler/zlib.git",
+      "pin": "51b7f2abdade71cd9bb0e7a373ef2610ec6f9daf",
+      "tag": "v1.3.1",
+      "sha256": null,
+      "dest": "ps5/.deps/src/zlib",
+      "license": "zlib"
+    }
+  ],
+  "vendored": [
+    {
+      "path": "ps5/native/LICENSE",
+      "sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
+      "license": "GPL-3.0-or-later",
+      "spdx_header": false
+    },
+    {
+      "path": "ps5/native/app-symbols.map",
+      "sha256": "470ce72a27a7be8e35dd7a25b485faa733d61570bdaf24d3c75bb4e3e3c63cf7",
+      "license": "GPL-3.0-or-later",
+      "spdx_header": true
+    },
+    {
+      "path": "ps5/native/app_crt.cpp",
+      "sha256": "0c9d229f4053d87ff6b4f2fdbd7a86d6ae14fa3ec50f0535f63127b1408bb5db",
+      "license": "GPL-3.0-or-later",
+      "spdx_header": true
+    },
+    {
+      "path": "ps5/native/build-host-tools.sh",
+      "sha256": "9f84c057622976f4758952134b5503780ee8d36488f8617fdff2905c1912418b",
+      "license": "GPL-3.0-or-later",
+      "spdx_header": true
+    },
+    {
+      "path": "ps5/native/elf_object.cpp",
+      "sha256": "2fc0f25fb67e1dd1b1a7c91e78e7ae191a1d08f95b9ac4047c6a252606077ae9",
+      "license": "GPL-3.0-or-later",
+      "spdx_header": true
+    },
+    {
+      "path": "ps5/native/elf_object.hpp",
+      "sha256": "fc12dd8f98cfb282cad5b0a541338e49b8ccbb87006a89cc5fff05ea4fe3aacb",
+      "license": "GPL-3.0-or-later",
+      "spdx_header": true
+    },
+    {
+      "path": "ps5/native/hash.hpp",
+      "sha256": "f76621a0d649f0920debbe813cc562498aa478d5c503de73b66e7cf4db9d4e5d",
+      "license": "GPL-3.0-or-later",
+      "spdx_header": true
+    },
+    {
+      "path": "ps5/native/libc_builder.cpp",
+      "sha256": "fb9e4eb66ef6c1d9e9bcfd059a3a3aaf86156fe065838303a0c3fbd789786a1a",
+      "license": "GPL-3.0-or-later",
+      "spdx_header": true
+    },
+    {
+      "path": "ps5/native/native_app_builder.cpp",
+      "sha256": "b975e8ad177f0f1e039f70ef4e055bf71040cb26a6469307af392be1693acb18",
+      "license": "GPL-3.0-or-later",
+      "spdx_header": true
+    },
+    {
+      "path": "ps5/native/ps5-pie.ld",
+      "sha256": "fbc52518761b58b703a2225c847c5f44a81523cd0e751755adf890ae0f0dd74c",
+      "license": "GPL-3.0-or-later",
+      "spdx_header": true
+    },
+    {
+      "path": "ps5/native/rebuild-libc.sh",
+      "sha256": "34e84f433de25c44912ffbbc4fdafd5fdc58575883ee911c876b2595e1127d3d",
+      "license": "GPL-3.0-or-later",
+      "spdx_header": true
+    },
+    {
+      "path": "ps5/native/runtime/api-surface.txt",
+      "sha256": "d9a81aec01f077817c35f3225f8325126bd63fd077a57734454a1868f6b25052",
+      "license": "GPL-3.0-or-later",
+      "spdx_header": true
+    },
+    {
+      "path": "ps5/native/runtime/imports.txt",
+      "sha256": "ef8f04e17c355495ee8120ef28b1648f7d4380eb5b9baeb7ab50034ffacfe8ea",
+      "license": "GPL-3.0-or-later",
+      "spdx_header": true
+    },
+    {
+      "path": "ps5/native/runtime/libc.prx.sha256",
+      "sha256": "087f9423317dd831939ab74e0e0168c91f2685d44bf616d8df72e298beeff17e",
+      "license": "GPL-3.0-or-later",
+      "spdx_header": false
+    },
+    {
+      "path": "ps5/native/sce_module_writer.cpp",
+      "sha256": "7d218781ec1bc077476bcf49685a9c230e5ade1b032d909ae7f883ad80c99ab5",
+      "license": "GPL-3.0-or-later",
+      "spdx_header": true
+    },
+    {
+      "path": "ps5/native/sce_module_writer.hpp",
+      "sha256": "b80586c50b72b7ff4160c0944903390299f723ad7629b4ccb162275d1023761d",
+      "license": "GPL-3.0-or-later",
+      "spdx_header": true
+    },
+    {
+      "path": "ps5/native/self_container.cpp",
+      "sha256": "a0f9fb36fac13dd07bea05044e5165c35de39cdc5ef4b386bcc6789a0a939e61",
+      "license": "GPL-3.0-or-later",
+      "spdx_header": true
+    },
+    {
+      "path": "ps5/native/self_container.hpp",
+      "sha256": "c06a754fb6897b816154a598cdc7413dcbb2260baed54e00d8e854bbed9b7100",
+      "license": "GPL-3.0-or-later",
+      "spdx_header": true
+    }
+  ],
+  "expect": [
+    {
+      "name": "libc.prx",
+      "zip_member": "PPSA99742/sce_module/libc.prx",
+      "sha256": "e6ff45d16adf687855cc3b33b0c8a4132b6504360b221e0a34c7e99fb3ba0036",
+      "size": 1284674
+    },
+    {
+      "name": "icon0.png",
+      "zip_member": "PPSA99742/sce_sys/icon0.png",
+      "source_path": "ps5/sce_sys/icon0.png",
+      "sha256": "7a6720c5ad6f08a641b9fd996682e438d59b15d73e8e0b7e9a8b9b262956edf4",
+      "png": {
+        "width": 512,
+        "height": 512,
+        "bit_depth": 8,
+        "color_type": 2
+      }
+    },
+    {
+      "name": "title_zip",
+      "title_id": "PPSA99742",
+      "content_id": "UP9000-PPSA99742_00-FALLOUT2CEPS5000",
+      "title_name": "Fallout 2 CE",
+      "member_count": 14,
+      "members": [
+        "PPSA99742/eboot.bin",
+        "PPSA99742/fallout2/control-override.cfg",
+        "PPSA99742/licenses/Fallout2-CE.txt",
+        "PPSA99742/licenses/NOTICES.md",
+        "PPSA99742/licenses/OpenRCT2-PS5.txt",
+        "PPSA99742/licenses/SDL2.txt",
+        "PPSA99742/licenses/fpattern.txt",
+        "PPSA99742/licenses/lodepng.txt",
+        "PPSA99742/licenses/ps5-native-tooling.txt",
+        "PPSA99742/licenses/stb_vorbis.txt",
+        "PPSA99742/licenses/zlib.txt",
+        "PPSA99742/sce_module/libc.prx",
+        "PPSA99742/sce_sys/icon0.png",
+        "PPSA99742/sce_sys/param.json"
+      ]
+    }
+  ]
+}
