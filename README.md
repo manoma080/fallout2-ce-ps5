@@ -52,7 +52,7 @@ hardware. Expect to be the first person to boot it.
 | --- | --- |
 | Console | PS5 that can run homebrew titles through a payload/loader. No exploit is included or described here. |
 | Payload SDK | `ps5-payload-dev/sdk` at `611893fc25ef3e138f5bc2c90d829d8b58174cd2` (v0.42-derived), supplied as a prepared `ps5-payload-sdk` directory. The stock v0.50 SDK is **not** a supported substitute. |
-| Native tooling | Minimal non-Vulkan CRT, host converter (`ps5-native-tool` sources), and clean-room `libc.prx` generator vendored under `ps5/native/` (pinned from `mihawk-99/PS5_Vulkan@7f492b4c`, originally `blackbearreloaded/ps5-native-app-boilerplate`). No external `PS5_Vulkan` checkout is required and no Vulkan driver is built or linked. |
+| Native tooling | Minimal non-Vulkan CRT, host converter (`ps5-native-tool` sources), and clean-room `libc.prx` generator fetched into `ps5/native/` by `tools/pins.sh fetch` from [`manoma080/ps5-native-app-boilerplate@44ae1dab`](https://github.com/manoma080/ps5-native-app-boilerplate/tree/44ae1dab529654eac795d2a7c4f5a0425102b8d7) (`GPL-3.0-or-later`; see [NOTICE.md](NOTICE.md) for provenance). No external `PS5_Vulkan` checkout is required and no Vulkan driver is built or linked. |
 | Build host | Linux x86-64 (Ubuntu 24.04 with Clang/LLVM 18, `lld-18`, `libclang-rt-18-dev`, CMake, Ninja; or an equivalent Linux container such as `ps5-ce-build:fc44-link`; no Vulkan driver or RADV required). |
 | Host tools | `git`, `curl`, `wget`, `python3` (3.8+), `cmake`, `ninja`, `zip`, `unzip`, `sha256sum`, Clang/LLVM 18, ~10 GB free disk. |
 | Game data | Your own Fallout 2 installation. See the next section. |
@@ -103,17 +103,17 @@ git -C ../fallout2-ce checkout --detach df05015d97fed0b2c00ae7d3b13d0cd8711490a7
 bash tools/apply-port.sh ../fallout2-ce
 ```
 
-`apply-port.sh` only applies patches: the PS5 `ps5/` build tree, `sce_sys/param.json`
-and the launcher icon all arrive through them. It refuses a checkout that is not
-the pin or that already has local changes, so a failed run leaves you with a
-pristine tree to retry.
+`apply-port.sh` applies only Fallout-specific patches (`patches/`): the native tooling is fetched from the mirror at a pinned commit by `tools/pins.sh fetch`, and the launcher icon lives in [`assets/icon0.png`](assets/icon0.png) and is copied by `ps5/stage.sh`. It refuses a checkout that is not the pin or that already has local changes, so a failed run leaves you with a pristine tree to retry.
 
 Now provision and build from the single pin manifest ([`deps/pins.json`](deps/pins.json))
 and shared OS dependency list ([`deps/apt-packages.txt`](deps/apt-packages.txt)).
 This title uses SDL2 software rendering — no Vulkan driver or RADV artifact is
-part of the build, and the minimal non-Vulkan native tooling (`app_crt.cpp`,
-`ps5-native-tool`, and the `libc.prx` generator) is vendored under `ps5/native/`
-and built from source during `ps5/build.sh`.
+part of the build, and `tools/pins.sh fetch` downloads the minimal non-Vulkan
+native tooling (`app_crt.cpp`, `ps5-native-tool`, and the `libc.prx` generator)
+from [`manoma080/ps5-native-app-boilerplate`](https://github.com/manoma080/ps5-native-app-boilerplate)
+at `44ae1dab529654eac795d2a7c4f5a0425102b8d7` under `GPL-3.0-or-later` (see
+[NOTICE.md](NOTICE.md) for provenance), verifying each file by SHA-256 before
+`ps5/build.sh` compiles it from source.
 
 The recommended way to reproduce the exact CI build locally is via the root
 `Dockerfile` and `tools/build-local.sh`, which builds/reuses a tagged Ubuntu
@@ -128,7 +128,8 @@ bash tools/build-local.sh
 ```
 
 Or on an Ubuntu 24.04 host directly (with the packages from `deps/apt-packages.txt`
-installed), run the shared entry point `tools/build.sh`:
+installed), run the shared entry point `tools/build.sh` (which applies `patches/`,
+runs `tools/pins.sh fetch`, builds the title, and stages `assets/icon0.png`):
 
 ```bash
 sudo xargs -a <(grep -Ev '^[[:space:]]*(#|$)' deps/apt-packages.txt) \
@@ -138,13 +139,15 @@ bash tools/build.sh --out ../dist
 
 If you prefer an offline container build with `ps5-ce-build:fc44-link`, see
 [`../fallout2-ce/ps5/README.md`](../fallout2-ce/ps5/README.md) (added by patch
-0001 and updated in 0019).
+0001).
 
 Pinned inputs in [`deps/pins.json`](deps/pins.json) that `tools/pins.sh verify`
 checks before linking. `verify` needs the engine checkout, because the pinned
-sources and vendored files only exist after the patch series is applied:
+sources and fetched native tooling only exist after `apply-port.sh` and
+`tools/pins.sh fetch` have populated the tree:
 
 ```bash
+bash tools/pins.sh fetch --engine ../fallout2-ce
 bash tools/pins.sh verify --engine ../fallout2-ce
 bash tools/pins.sh show          # human-readable list, no checkout needed
 ```
@@ -157,8 +160,9 @@ The pins checked:
 | payload SDK | `611893fc25ef3e138f5bc2c90d829d8b58174cd2` | `pins.sh`, `setup-sdk.sh`, `ps5/build.sh` |
 | SDL fork | `ee4c47dc0d617b3bc8f35108f9956baf228a1322` | `pins.sh` (tarball SHA-256 `869cf9d2…34dd31`) |
 | zlib | `v1.3.1` (`51b7f2ab…f9daf`) | `pins.sh`, `ps5/build.sh` |
-| native tooling | vendored in `ps5/native/` (`mihawk-99/PS5_Vulkan@7f492b4c`) | `pins.sh verify`, compiled by `ps5/build.sh` |
-| `libc.prx` | SHA-256 `e6ff45d16adf687855cc3b33b0c8a4132b6504360b221e0a34c7e99fb3ba0036` | `rebuild-libc.sh`, `ps5/stage.sh`, `pins.sh verify-expect` |
+| native tooling | `manoma080/ps5-native-app-boilerplate@44ae1dab529654eac795d2a7c4f5a0425102b8d7` (archive `d3d78f6e…671d98`, 18 per-file SHA-256s in `ps5/native/`) | `pins.sh fetch`, `pins.sh verify`, compiled by `ps5/build.sh` |
+| launcher icon | `assets/icon0.png` (SHA-256 `7a6720c5…56edf4`) | `ps5/stage.sh`, `test-core.sh`, `pins.sh verify-expect` |
+| `libc.prx` | SHA-256 `e6ff45d16adf687855cc3b33b0c8a4132b6504360b221e0a34c7e99fb3ba0036` | `ps5/tools/rebuild-libc.sh`, `ps5/stage.sh`, `pins.sh verify-expect` |
 | CI runner | GitHub-hosted `ubuntu-24.04` running `Dockerfile` | `.github/workflows/build-title.yml` |
 
 `ps5/stage.sh OUTDIR` writes `OUTDIR/PPSA99742/…`, packs
@@ -185,11 +189,13 @@ bash tools/test-core.sh /path/to/another-pristine-engine-checkout
 `tools/test-core.sh` applies the whole series twice (once to prove a dirty tree
 is rejected), checks `test-startup.sh`, runs `test-storage`,
 `test-data-elevation`, `test-controller`, `test-text-dialog`,
-`test-external-input`, `test-screen-seed` and `test-display-scale`, builds
-the vendored `ps5/native/` tools and verifies `libc.prx` reproduces its pinned
-SHA-256, checks the app identity, the launcher icon bytes and its pinned
-SHA-256, verifies `ps5/stage.sh` pins the 14-member allowlist, and checks the
-shipped `control-override.cfg`.
+`test-external-input`, `test-screen-seed` and `test-display-scale`, fetches the
+pinned `ps5/native/` tooling from the mirror (`--native-only`), builds the
+host tools via `ps5/tools/rebuild-libc.sh` and verifies `libc.prx` reproduces
+its pinned SHA-256, checks the app identity, checks [`assets/icon0.png`](assets/icon0.png)
+bytes and its pinned SHA-256 (plus absence of any embedded icon in `patches/`),
+verifies `ps5/stage.sh` pins the 14-member allowlist, and checks the shipped
+`control-override.cfg`.
 `ps5/test-keyboard-link.sh` needs the cross-linked PIE, so it runs after
 `ps5/build.sh` in the pinned image.
 
@@ -488,36 +494,30 @@ before it. `tools/apply-port.sh` applies exactly this list.
 
 | Patch | Slice |
 | --- | --- |
-| `0001-native-software-core.patch` | PS5 platform layer: startup, runtime shims (`dirent`, heap, libc, path, threads), CMake toolchain, native title packaging, software-renderer presentation. |
+| `0001-native-software-core.patch` | PS5 platform layer: startup, runtime shims (`dirent`, heap, libc, path, threads), CMake toolchain, build/runtime/native-tool wrappers (`ps5/tools/`), native title packaging (`assets/icon0.png` staging), software-renderer presentation. |
 | `0002-dualsense-input.patch` | Portable pad model and the SDL/CE input seam: left-stick pointer, R3 slow mode, buttons as mouse and shortcuts. |
-| `0003-data-path-and-launcher-icon.patch` | Game data path (`/data/fallout2`), SELF packaging and first launcher icon. |
-| `0004-use-app-sandbox.patch` | Run from the title's own sandbox (`/app0/fallout2/`) instead of a shared data directory. |
-| `0005-explicit-storage-roots.patch` | Split read-only asset and writable state roots, anchor every file lookup, prove the state directory is writable, and replace `chdir`/`getcwd` with explicit resolution. |
+| `0005-explicit-storage-roots.patch` | Split read-only asset (`/app0/fallout2`) and writable state (`/download0/fallout2`) roots, anchor every file lookup, prove the state directory is writable, and replace `chdir`/`getcwd` with explicit resolution. |
 | `0006-disable-native-keyboard-ime.patch` | SDL fork patch that stops the PS5 video backend from opening `sceKeyboard`/IME at device creation (the title faults there); the engine gets a link check instead. |
 | `0007-native-text-dialog.patch` | On-demand PS5 IME dialog for character names and save descriptions, with the original length limits and validation; the CE editor stays as the fallback. |
 | `0008-shared-filename-dialog.patch` | One filename picker for `.GCD`/`.TXT` save and load lists, so manual names work in both. |
-| `0009-display-override.patch` | Historical display override parser and `svga.cc` wiring (retired by `0020`). |
 | `0010-cursor-speed.patch` | Resolution-aware pointer scaling: pad pointer speed follows `screenGetWidth()` instead of assuming 640 px. |
 | `0011-right-stick-map-pan.patch` | Right-stick eight-way map panning in the local map and the player's combat turn. |
 | `0012-right-stick-pan-cadence.patch` | Pan steps at the engine's scroll cooldown instead of once per frame, so the map moves at the normal keyboard cadence. |
 | `0013-external-keyboard-mouse.patch` | USB keyboard and mouse behind SDL: HID mapping, presence gating, disconnect releases, mouse/pad button OR-ing, IME fallback when no keyboard is detected. |
-| `0014-circle-back-and-ui-scale.patch` | Circle as Back/Cancel (right-click stays in cursor-driven screens), one Escape per press, and the shipped 1920×1080 `scale=2` default. |
+| `0014-circle-back-and-ui-scale.patch` | Circle as Back/Cancel (right-click stays in cursor-driven screens), one Escape per press, and the 1920×1080 `scale=2` UI scale measurement test. |
 | `0015-l2-r2-trigger-shortcuts.patch` | Analog triggers as buttons: L2 = Tab (map), R2 = S (Skilldex), thresholded in `pad.h` and emitted through the existing one-press shortcut path, with host tests. |
 | `0016-control-override.patch` | Runtime `control-override.cfg` (`[controls]`, `button = action`): every pad binding becomes data, defaults keep the old behaviour, unknown lines are skipped, ship a commented default. |
 | `0017-l3-end-turn-touchpad-map.patch` | Default layout follows the pad: touchpad click = map (Tab), L3 click = Space (end turn), a new `l3` button in the override table, and Circle closes the inventory as well as the other screens. |
 | `0018-data-elevation-and-migration.patch` | Resident Lapy JB Daemon `/data` elevation client, `/data/fallout2` state root with `/download0/fallout2` fallback, post-elevation app-dir rediscovery, one-time save/config migration, and host tests. |
-| `0019-self-contained-native-tooling.patch` | Vendors minimal non-Vulkan native tooling (`app_crt.cpp`, `ps5-native-tool`, `libc.prx` clean-room generator + manifests) under `ps5/native/`, removes `.deps/native-app` / `PS5_Vulkan` build dependencies, and trims repeated configure/runtime/link overhead. |
-| `0020-seed-screen-settings.patch` | Retires `display-override.cfg` and its reader; seeds missing `[screen]` keys (`resolution_x=1920`, `resolution_y=1080`, `scale=2`) in `fallout2.cfg` before settings load; updates staging to 14 members and adds host seeding tests. |
+| `0020-seed-screen-settings.patch` | Seeds missing `[screen]` keys (`resolution_x=1920`, `resolution_y=1080`, `scale=2`) in `fallout2.cfg` before settings load, logs the active `display logical=...` geometry in `svga.cc`, updates staging to 14 members, and adds host seeding tests. |
 | `0021-reproducible-zip.patch` | Makes `PPSA99742.zip` byte-reproducible for identical inputs using explicit `ZipInfo` metadata, fixed compression settings, and a double-pack byte-equality check in `ps5/stage.sh` without modifying on-disk mtimes. |
 | `0022-seed-screen-on-migration.patch` | Upgrades a migrated `fallout2.cfg` holding exact engine defaults (`640×480`, `scale=1`) to `1920×1080`, `scale=2` once when `.migrated` is written, extending host seeding tests. |
-| `0100-launcher-icon.patch` | Replaces the placeholder icon with the user-supplied AI-generated launcher artwork, a 512×512 RGB PNG pinned by SHA-256. |
 
-New slices take the next free `00NN` and must apply after the ones they build
-on; `0100` stays last because it only replaces launcher artwork.
+New slices take the next free `00NN` and must apply after the ones they build on.
 
-Reproducibility, verified on 2026-11-25 by applying the full series (`0001`–`0022`
-plus `0100`) to a fresh checkout of `df05015` and hashing the result with
-`git write-tree`: `cc74ea7722c87689858949655c05ddb22a9ced43`.
+Reproducibility, verified on 2026-11-26 by applying the full 18-patch series
+to a fresh checkout of `df05015` and hashing the result with `git write-tree`:
+`4fdd5bbbbf71feede02c8894c7f13c4ba066c318`.
 
 Design notes:
 

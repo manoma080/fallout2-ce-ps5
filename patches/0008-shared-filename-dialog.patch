@@ -1,8 +1,8 @@
 diff --git a/ps5/README.md b/ps5/README.md
-index 03ae0d6..39767fb 100644
+index 87c6fa4..ab1baf5 100644
 --- a/ps5/README.md
 +++ b/ps5/README.md
-@@ -45,9 +45,11 @@ Image ID `sha256:6b8bf9d8a282e58200cf80d0e8474ddfb4debf38204054b9c9de57c63315f37
+@@ -40,9 +40,11 @@ Image ID `sha256:6b8bf9d8a282e58200cf80d0e8474ddfb4debf38204054b9c9de57c63315f37
  
  ### Native text dialog
  

@@ -1,8 +1,8 @@
 diff --git a/ps5/README.md b/ps5/README.md
-index 3b9013f..3a44024 100644
+index e737318..e6cfccb 100644
 --- a/ps5/README.md
 +++ b/ps5/README.md
-@@ -41,7 +41,8 @@ Image ID `sha256:6b8bf9d8a282e58200cf80d0e8474ddfb4debf38204054b9c9de57c63315f37
+@@ -36,7 +36,8 @@ Image ID `sha256:6b8bf9d8a282e58200cf80d0e8474ddfb4debf38204054b9c9de57c63315f37
  - Left stick moves the pointer (radial deadzone, edge clamp); hold R3 for slower movement. Cross and Circle are left/right mouse buttons, including holds and drags.
  - Circle doubles as Back/Cancel, mirroring jaca772's PS4 port: in the world and during combat it is the right mouse button (cursor-mode cycling, drags), but whenever a modal screen owns the screen it sends Escape instead - one action per press, never both. The decision uses the same `GameMode` flags the engine sets for those screens: pipboy, character sheet (editor), skilldex, automap, options, save/load, preferences, help, dialogue, use-item and the world map all close on Escape. Inventory, barter and loot keep the right mouse button because that is what cycles their cursor to "examine" (barter wins over its parent dialogue); close those with Square/Done or Options/Escape. The called-shot (VATS) window is a raw modal that sets no `GameMode`, so it is covered by a dedicated `combatCalledShotIsActive` flag. Like the reference, a plain view with no `GameMode` flag keeps the right button, so gameplay never receives Escape. One deliberate extension: before a game is loaded the main menu's own sub-screens (options, load, preferences, help) also get Back, because they handle Escape already; the main menu itself has no flag and stays a mouse screen. A physical mouse keeps its own right button in every screen.
  - Right stick pans the local isometric map in eight directions during exploration and the player's combat turn, without moving the pointer. Holding it requests one step per eligible gameplay update; the engine's shared 33 ms scroll cooldown and normal map bounds still apply. Edge scrolling takes priority. Menus, dialogue, world map and automap do not use this control. Let the stick return to center to rearm it after focus loss or pad disconnect.
@@ -12,46 +12,6 @@ index 3b9013f..3a44024 100644
  - `bash ps5/test-controller.sh` runs the portable model and CE input seam on Linux with SDL2 development headers and a host C++17 compiler. It uses a virtual SDL game controller, a stand-in for the native physical-connection flag, and test doubles for gameplay state and the map scroll destination. `ps5/build.sh` applies the controller SDL patch automatically if a previously prepared SDL source cache still has only the base patches.
  - On hardware, check main-menu clicks, an inventory drag, held right click, shortcuts in game and menus, all four screen edges, and unplug/reconnect while holding a click or shortcut. Release and press again after reconnect; the held input should not reactivate by itself. Square can test skipping movies.
  
-diff --git a/ps5/stage.sh b/ps5/stage.sh
-index a35a4a7..3a5c67e 100644
---- a/ps5/stage.sh
-+++ b/ps5/stage.sh
-@@ -9,15 +9,23 @@ input="$ps5/build/engine/fallout2-ce"
- output=${1:-"$ps5/dist"}
- param="$ps5/sce_sys/param.json"
- icon="$ps5/sce_sys/icon0.png"
--python3 - "$icon" <<'PY'
-+# The launcher artwork is user-supplied generated art, pinned by SHA-256 so a
-+# staged title can be proven to carry exactly that file.
-+icon_sha256=6a5a5e1ac888a48832051b3158795c1f590bd5be3bc8a8d13c9c541e4b2c27e0
-+python3 - "$icon" "$icon_sha256" <<'PY'
- from pathlib import Path
-+import hashlib
- import struct
- import sys
- 
- data = Path(sys.argv[1]).read_bytes()
--if (len(data) < 24 or data[:16] != b'\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR'
-+if (len(data) < 26 or data[:16] != b'\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR'
-         or struct.unpack_from('>II', data, 16) != (512, 512)):
-     raise SystemExit('sce_sys/icon0.png must be a 512x512 PNG')
-+if data[24:26] != b'\x08\x02':
-+    raise SystemExit('sce_sys/icon0.png must be an 8-bit RGB PNG')
-+if hashlib.sha256(data).hexdigest() != sys.argv[2]:
-+    raise SystemExit('sce_sys/icon0.png is not the pinned launcher artwork')
- PY
- title=$(python3 -c 'import json,re,sys; v=json.load(open(sys.argv[1])); t=v["titleId"]; assert re.fullmatch(r"PPSA[0-9]{5}", t) and re.fullmatch(r"UP9000-"+t+r"_00-[A-Z0-9]{16}", v["contentId"]); print(t)' "$param")
- app="$output/$title"
-@@ -54,6 +62,9 @@ cp "$param" "$stage/sce_sys/"
- # Default display policy: 960x540 logical upscaled 2x on the fixed 1080p panel.
- cp "$ps5/display-override.cfg" "$stage/fallout2/"
- cp "$icon" "$stage/sce_sys/"
-+# The staged title must carry the pinned artwork byte-for-byte.
-+[[ $(sha256sum "$stage/sce_sys/icon0.png" | cut -d' ' -f1) == "$icon_sha256" ]] \
-+    || { echo 'staged sce_sys/icon0.png does not match the pinned artwork' >&2; exit 1; }
- cp "$ps5/../LICENSE.md" "$stage/licenses/Fallout2-CE.txt"
- cp "$ps5/LICENSE.OpenRCT2-PS5" "$stage/licenses/OpenRCT2-PS5.txt"
- cp "$native/LICENSE" "$stage/licenses/PS5_Vulkan.txt"
 diff --git a/ps5/tests/controller_test.cc b/ps5/tests/controller_test.cc
 index be5b3d6..4f66a30 100644
 --- a/ps5/tests/controller_test.cc

@@ -16,6 +16,7 @@ import shutil
 import struct
 import subprocess
 import sys
+import tarfile
 import tempfile
 import urllib.request
 import zipfile
@@ -139,10 +140,12 @@ def cmd_show(pins: dict) -> int:
         print(f"  {s['name']:<22} {s['kind']:<9} {s['pin']:<42} {dest}")
         if s.get("sha256"):
             print(f"    sha256 : {s['sha256']}")
+        if s.get("layout"):
+            print(f"    layout : {len(s['layout'])} files -> {dest}")
         print(f"    url    : {s['url']}")
         print(f"    license: {s['license']}")
     print()
-    print(f"VENDORED ({len(pins['vendored'])} files)")
+    print(f"NATIVE TOOLING ({len(pins['vendored'])} files)")
     for v in pins["vendored"]:
         print(f"  {v['sha256']}  {v['path']}  ({v['license']})")
     print()
@@ -168,7 +171,11 @@ def cmd_get(pins: dict, key: str) -> int:
         src = by_name(pins["sources"]).get(parts[1])
         if src is None or parts[2] not in src:
             fail(f"unknown source key: {key}")
-        print("" if src[parts[2]] is None else src[parts[2]])
+        val = src[parts[2]]
+        if isinstance(val, dict):
+            print(json.dumps(val, sort_keys=True))
+        else:
+            print("" if val is None else val)
         return 0
     if parts[0] == "expect" and len(parts) >= 3:
         name = ".".join(parts[1:-1])
@@ -199,7 +206,54 @@ def cmd_fetch_engine(pins: dict, dest: pathlib.Path, cache: pathlib.Path | None)
     return 0
 
 
-def cmd_fetch(pins: dict, engine: pathlib.Path, cache: pathlib.Path | None) -> int:
+def fetch_native_tooling(pins: dict, engine: pathlib.Path, cache: pathlib.Path | None) -> None:
+    native = by_name(pins["sources"])["ps5-native-app-boilerplate"]
+    layout: dict[str, str] = native["layout"]
+    expected = {v["path"]: v["sha256"] for v in pins["vendored"]}
+    if set(layout.values()) != set(expected.keys()):
+        fail("pins.json: ps5-native-app-boilerplate layout does not match vendored[] paths")
+
+    archive_path = engine / native["archive"]
+    cache_file = (cache / "downloads" / f"ps5-native-app-boilerplate-{native['pin']}.tar.gz") if cache else None
+    download_verified(native["url"], archive_path, native["sha256"], cache_file)
+
+    if all((engine / dst).is_file() and sha256_file(engine / dst) == expected[dst] for dst in layout.values()):
+        return
+
+    top_prefix = f"ps5-native-app-boilerplate-{native['pin']}/"
+    with tarfile.open(archive_path, "r:gz") as tf:
+        members = {m.name: m for m in tf.getmembers()}
+        for src_rel, dst_rel in layout.items():
+            member_name = top_prefix + src_rel
+            member = members.get(member_name)
+            if member is None or not member.isfile():
+                fail(f"native tooling archive missing regular file: {member_name}")
+            extracted = tf.extractfile(member)
+            if extracted is None:
+                fail(f"native tooling archive unreadable member: {member_name}")
+            data = extracted.read()
+            actual = hashlib.sha256(data).hexdigest()
+            if actual != expected[dst_rel]:
+                fail(f"native tooling ({dst_rel} from {src_rel}): expected {expected[dst_rel]}, got {actual}")
+            dest = engine / dst_rel
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            tmp = dest.with_name(dest.name + ".part")
+            tmp.write_bytes(data)
+            os.chmod(tmp, 0o755 if (member.mode & 0o111) else 0o644)
+            tmp.replace(dest)
+
+    for dst_rel, exp_sha in expected.items():
+        dest = engine / dst_rel
+        actual = sha256_file(dest) if dest.is_file() else None
+        if actual != exp_sha:
+            fail(f"native tooling post-extract ({dst_rel}): expected {exp_sha}, got {actual or 'missing'}")
+
+
+def cmd_fetch(pins: dict, engine: pathlib.Path, cache: pathlib.Path | None, native_only: bool = False) -> int:
+    fetch_native_tooling(pins, engine, cache)
+    if native_only:
+        return 0
+
     sources = by_name(pins["sources"])
     sdk = sources["ps5-payload-sdk"]
     sdk_base = sources["ps5-payload-sdk-base"]
@@ -310,6 +364,15 @@ def cmd_verify(pins: dict, root: pathlib.Path, engine: pathlib.Path, vendored_on
         zlib_dest = engine / zlib["dest"]
         check("source:zlib", zlib_dest, zlib["pin"], git_rev(zlib_dest))
 
+        native = sources["ps5-native-app-boilerplate"]
+        native_archive = engine / native["archive"]
+        check(
+            "source:ps5-native-app-boilerplate",
+            native_archive,
+            native["sha256"],
+            sha256_file(native_archive) if native_archive.is_file() else None,
+        )
+
     if errors:
         for err in errors:
             print(err, file=sys.stderr)
@@ -321,7 +384,7 @@ def cmd_verify(pins: dict, root: pathlib.Path, engine: pathlib.Path, vendored_on
     return 0
 
 
-def cmd_verify_expect(pins: dict, dist: pathlib.Path, engine: pathlib.Path | None) -> int:
+def cmd_verify_expect(pins: dict, root: pathlib.Path, dist: pathlib.Path, engine: pathlib.Path | None) -> int:
     expects = by_name(pins["expect"])
     tzip = expects["title_zip"]
     libc_exp = expects["libc.prx"]
@@ -345,13 +408,13 @@ def cmd_verify_expect(pins: dict, dist: pathlib.Path, engine: pathlib.Path | Non
     if not inspect_path.is_file() or "integrity: valid" not in inspect_path.read_text(encoding="utf-8").splitlines():
         fail(f"expect:self-inspect ({inspect_path}): missing 'integrity: valid'")
 
-    if engine is not None:
-        src_icon = engine / icon_exp["source_path"]
-        if not src_icon.is_file():
-            fail(f"expect:icon0.png ({src_icon}): missing")
-        src_icon_sha = hashlib.sha256(src_icon.read_bytes()).hexdigest()
-        if src_icon_sha != icon_exp["sha256"]:
-            fail(f"expect:icon0.png ({src_icon}): expected {icon_exp['sha256']}, got {src_icon_sha}")
+    src_icon = root / icon_exp["source_path"]
+    if not src_icon.is_file():
+        fail(f"expect:icon0.png ({src_icon}): missing")
+    src_icon_sha = hashlib.sha256(src_icon.read_bytes()).hexdigest()
+    if src_icon_sha != icon_exp["sha256"]:
+        fail(f"expect:icon0.png ({src_icon}): expected {icon_exp['sha256']}, got {src_icon_sha}")
+    _ = engine
 
     with zipfile.ZipFile(zip_path, "r") as zf:
         names = zf.namelist()
@@ -413,19 +476,20 @@ def main() -> int:
     p_fe.add_argument("--dest", required=True)
     p_fe.add_argument("--cache")
 
-    p_f = sub.add_parser("fetch", parents=[common], help="Fetch and verify cross-build inputs into ps5/.deps")
+    p_f = sub.add_parser("fetch", parents=[common], help="Fetch and verify native tooling and cross-build inputs")
     p_f.add_argument("--engine", required=True)
     p_f.add_argument("--cache")
+    p_f.add_argument("--native-only", action="store_true", help="Fetch and verify only ps5/native tooling")
 
     p_v = sub.add_parser(
         "verify",
         parents=[common],
-        help="Verify pinned engine, vendored files, and sources",
+        help="Verify pinned engine, native tooling, and sources",
         description=(
             "Check every pinned input against the tree. The engine checkout is "
-            "required because the pinned sources and vendored files only exist "
-            "once the patch series has been applied — pass the same directory "
-            "you gave tools/build.sh: "
+            "required because the pinned sources and fetched native tooling only "
+            "exist once the patch series is applied and tools/pins.sh fetch has "
+            "populated the tree — pass the same directory you gave tools/build.sh: "
             "tools/pins.sh verify --engine /path/to/fallout2-ce"
         ),
     )
@@ -447,19 +511,20 @@ def main() -> int:
     if args.cmd == "fetch-engine":
         return cmd_fetch_engine(pins, pathlib.Path(args.dest), pathlib.Path(args.cache) if args.cache else None)
     if args.cmd == "fetch":
-        return cmd_fetch(pins, pathlib.Path(args.engine), pathlib.Path(args.cache) if args.cache else None)
+        return cmd_fetch(pins, pathlib.Path(args.engine), pathlib.Path(args.cache) if args.cache else None, args.native_only)
     if args.cmd == "verify":
         if not args.engine:
             parser.exit(
                 2,
-                "pins.sh verify: --engine is required — the pinned sources and vendored files\n"
-                "only exist after the patch series is applied. Pass the same directory you\n"
-                "built with, for example:\n"
+                "pins.sh verify: --engine is required — the pinned sources and fetched\n"
+                "native tooling only exist after the patch series is applied and\n"
+                "tools/pins.sh fetch has run. Pass the same directory you built with,\n"
+                "for example:\n"
                 "  tools/pins.sh verify --engine ./fallout2-ce\n",
             )
         return cmd_verify(pins, root, pathlib.Path(args.engine), args.vendored_only)
     if args.cmd == "verify-expect":
-        return cmd_verify_expect(pins, pathlib.Path(args.dist), pathlib.Path(args.engine) if args.engine else None)
+        return cmd_verify_expect(pins, root, pathlib.Path(args.dist), pathlib.Path(args.engine) if args.engine else None)
     return 1
 
 

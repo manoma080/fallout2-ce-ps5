@@ -1,8 +1,8 @@
 diff --git a/ps5/README.md b/ps5/README.md
-index 91f0d3c..3b9013f 100644
+index 30c41dc..e737318 100644
 --- a/ps5/README.md
 +++ b/ps5/README.md
-@@ -39,6 +39,7 @@ Image ID `sha256:6b8bf9d8a282e58200cf80d0e8474ddfb4debf38204054b9c9de57c63315f37
+@@ -34,6 +34,7 @@ Image ID `sha256:6b8bf9d8a282e58200cf80d0e8474ddfb4debf38204054b9c9de57c63315f37
  ### Controller
  
  - Left stick moves the pointer (radial deadzone, edge clamp); hold R3 for slower movement. Cross and Circle are left/right mouse buttons, including holds and drags.
@@ -10,124 +10,34 @@ index 91f0d3c..3b9013f 100644
  - Right stick pans the local isometric map in eight directions during exploration and the player's combat turn, without moving the pointer. Holding it requests one step per eligible gameplay update; the engine's shared 33 ms scroll cooldown and normal map bounds still apply. Edge scrolling takes priority. Menus, dialogue, world map and automap do not use this control. Let the stick return to center to rearm it after focus loss or pad disconnect.
  - One press per hold: Square = Enter, Triangle = inventory, L1 = character, R1 = Pip-Boy, Options = Escape, D-pad = arrow keys, touchpad click = Space. Shortcuts have the same meaning as their keys in the current CE screen. No touch-surface gestures or multiplayer pad routing.
  - `bash ps5/test-controller.sh` runs the portable model and CE input seam on Linux with SDL2 development headers and a host C++17 compiler. It uses a virtual SDL game controller, a stand-in for the native physical-connection flag, and test doubles for gameplay state and the map scroll destination. `ps5/build.sh` applies the controller SDL patch automatically if a previously prepared SDL source cache still has only the base patches.
-@@ -61,20 +62,37 @@ Image ID `sha256:6b8bf9d8a282e58200cf80d0e8474ddfb4debf38204054b9c9de57c63315f37
+@@ -56,6 +57,27 @@ Image ID `sha256:6b8bf9d8a282e58200cf80d0e8474ddfb4debf38204054b9c9de57c63315f37
  - `bash ps5/test-text-dialog.sh` exercises the production adapter on Linux with fake Sony exports, a fake keyboard-presence source and real SDL event handling. `bash ps5/test-keyboard-link.sh` inspects the PS5 PIE for the three editor call sites, native IME imports, module-load ordering and absence of SDL keyboard startup and polling.
  - Console validation is still required: edit and accept a name, then reopen and cancel; save with a distinct description, cancel an overwrite, and verify the original description and save survive a full quit/relaunch. Try both `.GCD` and `.TXT`, including cancel, selection from the list, and overwrite confirmation. Check that closing the modal does not click or trigger a shortcut in the game.
  
--### Display override (optional)
-+### Display override / interface scale
- 
--The title reads `/app0/fallout2/display-override.cfg` at video startup. In the prior FTP-tested title layout this is `fallout2/display-override.cfg` beside `master.dat` and `critter.dat` under `/data/homebrew/PPSA99742/`. Use a small plain-text file containing only:
++### Display settings / interface scale
++
 +The PS5 VideoOut backend exposes one fixed 1920x1080 surface (`ps5/SDL` `PS5_VideoInit`). CE renders the whole game - including the 640x480 fixed screens such as Preferences, the character sheet and the options menu - into a logical framebuffer of `resolution / scale`, and SDL's software renderer stretches that texture onto the panel. A CE pixel therefore covers `1920 / logical_width` panel pixels, and the logical size alone decides how large the interface looks. This is why those screens get smaller as the configured resolution grows: at 1920x1080 logical they are drawn 1:1 in a 1920x1080 buffer and occupy only a third of the screen width.
 +
-+The title now ships `fallout2/display-override.cfg` beside the game data (`/app0/fallout2/display-override.cfg`):
- 
- ```ini
- [screen]
- resolution_x=1920
- resolution_y=1080
--scale=1
-+scale=2
- ```
- 
--The three lowercase keys are required exactly once. Blank lines, spaces/tabs, CRLF, and `#` or `;` comments are allowed. Values are decimal integers; the requested size cannot exceed 1920×1080, scale must be 1–4, and dividing both dimensions by scale must leave at least 640×480 logical pixels. A missing or invalid file leaves normal settings in effect; no values are copied into `/download0/fallout2/fallout2.cfg`. Remove the override and relaunch to restore the normal display settings. Saves and all other settings are unaffected. The optional file is not in the title ZIP.
-+That is a 960x540 logical framebuffer upscaled 2x: the same widescreen world view, interface and text twice the size of the 1920x1080 case, near the original 640x480 look. Measured with `bash ps5/test-display-scale.sh` on a 1920x1080 software-rendered surface:
++Measured with `bash ps5/test-display-scale.sh` on a 1920x1080 software-rendered surface:
 +
 +| logical framebuffer | interface/text scale | panel coverage |
 +| --- | --- | --- |
 +| 1920x1080 (`scale=1`) | 1.0x | full, smallest text |
 +| 1600x900 | 1.2x | full |
 +| 1280x720 (`scale=1`) | 1.5x | full |
-+| 960x540 (`scale=2`) | 2.0x | full, shipped default |
++| 960x540 (`scale=2`) | 2.0x | full, recommended 2x |
 +| 800x600 | 1.8x | 1440x1080, 4:3 side bars |
 +| 640x480 (`scale=1`) | 2.25x | 1440x1080, 4:3 side bars |
 +
-+`scale` only divides the requested resolution, and the override requires 640x480 or more logical pixels, so at 1080p only `scale=1` (1920x1080) and `scale=2` (960x540) are accepted; `scale=3` would be 640x360 and the whole file is rejected as invalid. Any other factor is still reachable by setting `resolution_x/y` directly (for example 1200x675 for 1.6x). Integer factors keep the nearest-neighbour upscale crisp; 1.5x and 1.2x look softer on text.
-+
-+The three lowercase keys are required exactly once. Blank lines, spaces/tabs, CRLF, and `#` or `;` comments are allowed. Values are decimal integers; the requested size cannot exceed 1920x1080, scale must be 1-4, and dividing both dimensions by scale must leave at least 640x480 logical pixels. A missing or invalid file leaves normal settings in effect; no values are copied into `/download0/fallout2/fallout2.cfg`. Delete the shipped file (or edit it) to go back to whatever `[screen]` in `fallout2.cfg` says; the reinstall puts the default back. Saves and all other settings are unaffected.
++`scale` only divides the requested resolution, and CE requires at least 640x480 logical pixels (falling back to `scale=1` below that), so at 1080p only `scale=1` (1920x1080) and `scale=2` (960x540) apply. Any other factor is reachable by setting `resolution_x/y` directly with `scale=1` (for example 1200x675 for 1.6x). Integer factors keep the nearest-neighbour upscale crisp; 1.5x and 1.2x look softer on text.
 +
 +This is a whole-framebuffer scale, not a per-widget UI scale. It is the only knob CE has: the fixed 640x480 screens have no scale-aware layout, so a genuine UI-scale setting would mean rendering those screens into an offscreen buffer and upscaling every draw call - an engine rewrite that is not part of this port. Upstream CE's `[screen] scale` is this same mechanism (the `f2_res.ini` `SCALE_2X` key migrates into it); `f2_res.dat` is used only for high-resolution art assets.
- 
--`bash ps5/test-display-override.sh` exercises the real PS5-conditional video initialization with host SDL2's dummy video driver. On hardware, check the `display override` and `display logical=... window=... renderer_output=...` startup lines after relaunch. Check widescreen **in gameplay**, controller pointer alignment, and UI legibility; intro/menu art may still show bars. The override changes CE's framebuffer, not the console's HDMI mode.
-+`bash ps5/test-display-override.sh` exercises the real PS5-conditional video initialization with host SDL2's dummy video driver and checks that the shipped file yields 960x540. `bash ps5/test-display-scale.sh` measures the logical-to-panel mapping above. On hardware, check the `display override` and `display logical=... window=... renderer_output=...` startup lines after relaunch, then check widescreen gameplay, controller pointer alignment and UI legibility in Preferences, the character sheet and dialogue.
- 
++
++`bash ps5/test-display-scale.sh` measures the logical-to-panel mapping above.
++
  ### Core
  
-diff --git a/ps5/display-override.cfg b/ps5/display-override.cfg
-new file mode 100644
-index 0000000..45a967b
---- /dev/null
-+++ b/ps5/display-override.cfg
-@@ -0,0 +1,12 @@
-+# Fallout 2 CE on PS5.
-+#
-+# VideoOut is a fixed 1920x1080 surface, so the logical framebuffer size
-+# (resolution / scale) decides how large the fixed-size interface appears:
-+# CE draws menus, the character sheet and text at 1:1 and SDL upscales the
-+# framebuffer. scale=2 renders at 960x540 and doubles every CE pixel, close to
-+# the original 640x480 look and legible from a couch. See ps5/README.md for
-+# measured alternatives. Delete this file to use [screen] from fallout2.cfg.
-+[screen]
-+resolution_x=1920
-+resolution_y=1080
-+scale=2
-diff --git a/ps5/stage.sh b/ps5/stage.sh
-index 12de474..a35a4a7 100644
---- a/ps5/stage.sh
-+++ b/ps5/stage.sh
-@@ -26,7 +26,7 @@ mkdir -p "$output"
- work=$(mktemp -d "$output/.stage.XXXXXX")
- trap 'rm -rf -- "$work"' EXIT
- stage="$work/$title"
--mkdir -p "$stage/sce_sys" "$stage/sce_module" "$stage/licenses"
-+mkdir -p "$stage/sce_sys" "$stage/sce_module" "$stage/licenses" "$stage/fallout2"
- (cd "$native/runtime" && sha256sum --check --strict libc.prx.sha256)
- "$tool" self --sign --in "$input" --out "$stage/eboot.bin" --magic 0x1D3D154F
- "$tool" self --inspect --file "$stage/eboot.bin" >"$work/self-inspect.txt"
-@@ -51,6 +51,8 @@ assert expected == got, 'SELF extraction changed bytes outside the standalone SC
- PY
- cp "$native/runtime/libc.prx" "$stage/sce_module/"
- cp "$param" "$stage/sce_sys/"
-+# Default display policy: 960x540 logical upscaled 2x on the fixed 1080p panel.
-+cp "$ps5/display-override.cfg" "$stage/fallout2/"
- cp "$icon" "$stage/sce_sys/"
- cp "$ps5/../LICENSE.md" "$stage/licenses/Fallout2-CE.txt"
- cp "$ps5/LICENSE.OpenRCT2-PS5" "$stage/licenses/OpenRCT2-PS5.txt"
-@@ -64,8 +66,10 @@ cp "$ps5/NOTICES.md" "$stage/licenses/"
- python3 - "$work" "$title" <<'PY'
- import pathlib, sys, zipfile
- root, title = pathlib.Path(sys.argv[1]), sys.argv[2]
--# Explicit allowlist: no game data, cfg, saves or build tree.
--paths = ['eboot.bin', 'sce_module/libc.prx', 'sce_sys/param.json', 'sce_sys/icon0.png']
-+# Explicit allowlist: no game data, user cfg, saves or build tree. The one
-+# shipped cfg is the display override that sits beside the user's game data.
-+paths = ['eboot.bin', 'sce_module/libc.prx', 'sce_sys/param.json', 'sce_sys/icon0.png',
-+    'fallout2/display-override.cfg']
- paths += ['licenses/' + name for name in (
-     'Fallout2-CE.txt', 'OpenRCT2-PS5.txt', 'PS5_Vulkan.txt', 'SDL2.txt',
-     'zlib.txt', 'fpattern.txt', 'lodepng.txt', 'stb_vorbis.txt', 'NOTICES.md')]
-diff --git a/ps5/test-display-override.sh b/ps5/test-display-override.sh
-index c6b93f3..0263d5d 100644
---- a/ps5/test-display-override.sh
-+++ b/ps5/test-display-override.sh
-@@ -1,6 +1,7 @@
- #!/usr/bin/env bash
- set -euo pipefail
- cd -- "$(dirname -- "$0")/.."
-+root=$PWD
- tmp=$(mktemp -d)
- trap 'rm -rf -- "$tmp"' EXIT
- mkdir -p "$tmp/assets" "$tmp/state" "$tmp/decoy"
-@@ -38,6 +39,9 @@ run 1920 1080
- cmp display-override.cfg "$override"
- printf '# example\r\n [screen] \r\nresolution_x = 1600 ; comment\r\nresolution_y = 1000\r\nscale = 2' >"$override"
- run 800 500
-+# The file the title ships must parse and produce a 960x540 logical framebuffer.
-+cp "$root/ps5/display-override.cfg" "$override"
-+run 960 540
- 
- for values in '1921 1080 1' '1920 1081 1' '639 480 1' '640 479 1' \
-     '1280 959 2' '1919 1080 4' '1920 1080 0' '1920 1080 5' \
+ - `bash ps5/test-startup.sh` runs the Linux storage regression with dummy archives and an unrelated working directory. It rejects any call to `chdir` or `getcwd` and checks archive/loose/music resolution, state-only save enumeration, compressed save data, and config replacement/readback. It requires host SDL2 and zlib development files, Python 3 and a C++17 toolchain.
 diff --git a/ps5/test-display-scale.sh b/ps5/test-display-scale.sh
 new file mode 100644
 index 0000000..ed170ff

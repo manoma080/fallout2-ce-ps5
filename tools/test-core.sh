@@ -32,9 +32,14 @@ grep -Fq 'ps5InitializeStorage(storage.assetRoot.c_str(), storage.stateRoot.c_st
 grep -Fq 'ps5SeedScreenSettings' "$engine/src/game_config.cc"
 grep -Fq 'ps5SeedScreenSettingsOnMigration' "$engine/src/platform/ps5/migrate.cc"
 
-# Vendored native tooling must exist with GPL-3.0-or-later headers and build
+# Fetched native tooling must exist with GPL-3.0-or-later headers and build
 # the byte-identical clean-room libc.prx on the host without external checkouts.
 bash "$root/tools/pins.sh" show >/dev/null
+native_cache_args=()
+if [[ -n ${FALLOUT2_PS5_CACHE:-} ]]; then
+    native_cache_args=(--cache "$FALLOUT2_PS5_CACHE")
+fi
+bash "$root/tools/pins.sh" fetch --engine "$engine" --native-only "${native_cache_args[@]}"
 bash "$root/tools/pins.sh" verify --engine "$engine" --vendored-only
 while IFS=$'\t' read -r rel _sha license spdx; do
     test -f "$engine/$rel" || { echo "missing $rel" >&2; exit 1; }
@@ -49,7 +54,7 @@ libc_sha256=$(bash "$root/tools/pins.sh" get expect.libc.prx.sha256)
 grep -Fxq "$libc_sha256 *libc.prx" "$engine/ps5/native/runtime/libc.prx.sha256"
 tmp_native=$(mktemp -d)
 trap 'rm -rf -- "$tmp_native"' EXIT
-PS5_NATIVE_BUILD_DIR="$tmp_native" bash "$engine/ps5/native/rebuild-libc.sh"
+PS5_NATIVE_BUILD_DIR="$tmp_native" bash "$engine/ps5/tools/rebuild-libc.sh"
 test -x "$tmp_native/ps5-native-tool"
 test -x "$tmp_native/libc-builder"
 printf '%s  %s\n' "$libc_sha256" "$tmp_native/libc.prx" | sha256sum --check --strict
@@ -76,11 +81,13 @@ if grep -rIq 'core test' "$engine/ps5"; then
     exit 1
 fi
 
-# The launcher icon is user-supplied generated artwork: an exact 512x512 8-bit
-# RGB PNG with a pinned SHA-256. The staging script pins the same digest and
-# re-checks the copy it puts in the title, so the shipped icon is that file.
+# The launcher icon is user-supplied generated artwork stored as an asset in
+# this repository: an exact 512x512 8-bit RGB PNG with a pinned SHA-256. The
+# patch series must not embed it; ps5/stage.sh copies and re-checks the asset.
+test ! -e "$engine/ps5/sce_sys/icon0.png"
 icon_sha256=$(bash "$root/tools/pins.sh" get expect.icon0.png.sha256)
-python3 - "$engine/ps5/sce_sys/icon0.png" "$icon_sha256" <<'PY'
+icon_source=$(bash "$root/tools/pins.sh" get expect.icon0.png.source_path)
+python3 - "$root/$icon_source" "$icon_sha256" <<'PY'
 from pathlib import Path
 import hashlib
 import struct

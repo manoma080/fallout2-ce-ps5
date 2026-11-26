@@ -1,5 +1,5 @@
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index b435c16..96a9143 100644
+index ece98f4..4af51de 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
 @@ -474,6 +474,8 @@ if(PS5)
@@ -9,13 +9,13 @@ index b435c16..96a9143 100644
 +    target_sources(${EXECUTABLE_NAME} PRIVATE "src/platform/ps5/input_devices.cc")
 +    target_sources(${EXECUTABLE_NAME} PRIVATE "src/platform/ps5/input_devices_ps5.cc")
      target_sources(${EXECUTABLE_NAME} PRIVATE "src/platform/ps5/text_dialog.cc")
-     target_sources(${EXECUTABLE_NAME} PRIVATE "src/platform/ps5/display_override.cc")
      target_include_directories(${EXECUTABLE_NAME} PRIVATE "src")
+ elseif((NOT ${CMAKE_SYSTEM_NAME} MATCHES "Emscripten"))
 diff --git a/ps5/README.md b/ps5/README.md
-index cb915f4..91f0d3c 100644
+index 5bc60bd..30c41dc 100644
 --- a/ps5/README.md
 +++ b/ps5/README.md
-@@ -40,16 +40,25 @@ Image ID `sha256:6b8bf9d8a282e58200cf80d0e8474ddfb4debf38204054b9c9de57c63315f37
+@@ -35,16 +35,25 @@ Image ID `sha256:6b8bf9d8a282e58200cf80d0e8474ddfb4debf38204054b9c9de57c63315f37
  
  - Left stick moves the pointer (radial deadzone, edge clamp); hold R3 for slower movement. Cross and Circle are left/right mouse buttons, including holds and drags.
  - Right stick pans the local isometric map in eight directions during exploration and the player's combat turn, without moving the pointer. Holding it requests one step per eligible gameplay update; the engine's shared 33 ms scroll cooldown and normal map bounds still apply. Edge scrolling takes priority. Menus, dialogue, world map and automap do not use this control. Let the stick return to center to rearm it after focus loss or pad disconnect.
@@ -44,7 +44,7 @@ index cb915f4..91f0d3c 100644
 +- `bash ps5/test-text-dialog.sh` exercises the production adapter on Linux with fake Sony exports, a fake keyboard-presence source and real SDL event handling. `bash ps5/test-keyboard-link.sh` inspects the PS5 PIE for the three editor call sites, native IME imports, module-load ordering and absence of SDL keyboard startup and polling.
  - Console validation is still required: edit and accept a name, then reopen and cancel; save with a distinct description, cancel an overwrite, and verify the original description and save survive a full quit/relaunch. Try both `.GCD` and `.TXT`, including cancel, selection from the list, and overwrite confirmation. Check that closing the modal does not click or trigger a shortcut in the game.
  
- ### Display override (optional)
+ ### Core
 diff --git a/ps5/src/runtime/stubs/libSceMouse.txt b/ps5/src/runtime/stubs/libSceMouse.txt
 new file mode 100644
 index 0000000..6341dda

@@ -1,8 +1,8 @@
 diff --git a/ps5/stage.sh b/ps5/stage.sh
-index 382085b..e728cb2 100644
+index 6c65c89..e079758 100755
 --- a/ps5/stage.sh
 +++ b/ps5/stage.sh
-@@ -92,14 +92,56 @@ paths += ['licenses/' + name for name in (
+@@ -101,14 +101,56 @@ paths += ['licenses/' + name for name in (
  assert len(paths) == 14, len(paths)
  app = root / title
  assert {str(p.relative_to(app)) for p in app.rglob('*') if p.is_file()} == set(paths)

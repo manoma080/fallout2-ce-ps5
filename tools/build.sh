@@ -16,7 +16,7 @@ Builds PPSA99742.zip from deps/pins.json and patches/.
   --engine DIR    Engine checkout directory (defaults to a fresh pinned checkout)
   --out DIR       Output directory for PPSA99742.zip and .sha256 (default: ./dist)
   --cache DIR     Download and git mirror cache directory
-  --skip-fetch    Skip fetching ps5/.deps (still verifies all pins)
+  --skip-fetch    Skip fetching ps5/.deps and ps5/native (still verifies all pins)
 EOF
 }
 
@@ -69,7 +69,7 @@ bash "$root/tools/pins.sh" verify --engine "$engine"
 (cd "$engine" && bash ps5/test-keyboard-link.sh)
 
 stage_dir="$work/stage"
-(cd "$engine" && bash ps5/stage.sh "$stage_dir")
+(cd "$engine" && PS5_ICON_PATH="$root/assets/icon0.png" bash ps5/stage.sh "$stage_dir")
 
 bash "$root/tools/pins.sh" verify-expect --dist "$stage_dir" --engine "$engine"
 

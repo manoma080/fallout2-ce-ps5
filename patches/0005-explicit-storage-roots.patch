@@ -1,16 +1,17 @@
 diff --git a/ps5/README.md b/ps5/README.md
-index 66e6acb..5184b5a 100644
+index 65a60b4..bb153d1 100644
 --- a/ps5/README.md
 +++ b/ps5/README.md
-@@ -45,7 +45,13 @@ Image ID `sha256:6b8bf9d8a282e58200cf80d0e8474ddfb4debf38204054b9c9de57c63315f37
+@@ -40,7 +40,13 @@ Image ID `sha256:6b8bf9d8a282e58200cf80d0e8474ddfb4debf38204054b9c9de57c63315f37
  
  ### Core
  
 -- `bash ps5/test-startup.sh` checks missing directory, each missing archive, non-regular archive, and presence of both with dummy data on the host. Upstream `CXX=clang++ python3 tests/script_serialization_test.py` passed 2,328 writer and 608 reader cases in the Fedora image. The host GCC ASan library was missing; the container Clang run was used instead.
 -- Real target cross-linked to a PS5 module and staged as `PPSA99742.zip`. Presence of VideoOut/AudioOut imports and lack of dynamic application exports checked on the pre-conversion PIE. Converter reported `integrity: valid`; extraction matched the linked ELF except for the named standalone SIE note; CRC, ZIP manifest and checksum verified. No original assets or CE data archives are included.
+-- Console not tested. Initial test should confirm loader acceptance, then missing-data diagnostic in title/kernel log. Supply your own lowercase `master.dat` and `critter.dat` and installation data in a writable directory visible to the title as `/download0/fallout2`. The port changes cwd there and uses CE's existing relative config/save paths, not `/app0`; verify sandbox `chdir`, writes, palette/fades, movies, and AudioOut on hardware. `f2_res.dat` and the optional CE engine data are not staged. No installer, data picker, or automatic import.
 +- `bash ps5/test-startup.sh` runs the Linux storage regression with dummy archives and an unrelated working directory. It rejects any call to `chdir` or `getcwd` and checks archive/loose/music resolution, state-only save enumeration, compressed save data, and config replacement/readback. It requires host SDL2 and zlib development files, Python 3 and a C++17 toolchain.
 +- Package checks: real PS5 game target cross-link, valid SELF, extracted ELF comparison (allowing only the standalone SIE note), ZIP CRC and manifest verification. No original game data or CE archives are included.
- - Supply your own lowercase `master.dat` and `critter.dat` in the title’s `fallout2/` subdirectory (`/data/homebrew/PPSA99742/fallout2/` over FTP). Fallout opens `/app0/fallout2/` inside the title. The same directory is used for relative config and save paths; hardware write access depends on the loader’s mount and must be tested separately. The title ZIP includes `sce_sys/icon0.png` but no game data. No installer, data picker, automatic import, or permission elevation.
++- Supply your own lowercase `master.dat` and `critter.dat` in the title’s `fallout2/` subdirectory (`/data/homebrew/PPSA99742/fallout2/` over FTP). Fallout opens `/app0/fallout2/` inside the title. The same directory is used for relative config and save paths; hardware write access depends on the loader’s mount and must be tested separately. The title ZIP includes `sce_sys/icon0.png` but no game data. No installer, data picker, automatic import, or permission elevation.
 +
 +### Storage and first console run
 +
@@ -822,14 +823,14 @@ index f8ef90b..cfdef36 100644
  
      char loadOrderFilepath[COMPAT_MAX_PATH];
 diff --git a/src/win32.cc b/src/win32.cc
-index a38df26..1de7603 100644
+index a55abf4..1de7603 100644
 --- a/src/win32.cc
 +++ b/src/win32.cc
 @@ -110,7 +110,7 @@ int main(int argc, char* argv[])
  #ifdef FALLOUT_PS5
      SDL_SetMainReady();
      sceSystemServiceHideSplashScreen();
--    if (!ps5EnterGameDirectory("/app0/fallout2/")) {
+-    if (!ps5EnterGameDirectory("/download0/fallout2")) {
 +    if (!ps5InitializeStorage("/app0/fallout2", "/download0/fallout2")) {
          return EXIT_FAILURE;
      }
