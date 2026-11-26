@@ -161,7 +161,7 @@ The pins checked:
 | SDL fork | `ee4c47dc0d617b3bc8f35108f9956baf228a1322` | `pins.sh` (tarball SHA-256 `869cf9d2…34dd31`) |
 | zlib | `v1.3.1` (`51b7f2ab…f9daf`) | `pins.sh`, `ps5/build.sh` |
 | native tooling | `manoma080/ps5-native-app-boilerplate@44ae1dab529654eac795d2a7c4f5a0425102b8d7` (archive `d3d78f6e…671d98`, 18 per-file SHA-256s in `ps5/native/`) | `pins.sh fetch`, `pins.sh verify`, compiled by `ps5/build.sh` |
-| launcher icon | `assets/icon0.png` (SHA-256 `7a6720c5…56edf4`) | `ps5/stage.sh`, `test-core.sh`, `pins.sh verify-expect` |
+| launcher icon | `assets/icon0.png` (SHA-256 `b6efca64…13d555`) | `ps5/stage.sh`, `test-core.sh`, `pins.sh verify-expect` |
 | `libc.prx` | SHA-256 `e6ff45d16adf687855cc3b33b0c8a4132b6504360b221e0a34c7e99fb3ba0036` | `ps5/tools/rebuild-libc.sh`, `ps5/stage.sh`, `pins.sh verify-expect` |
 | CI runner | GitHub-hosted `ubuntu-24.04` running `Dockerfile` | `.github/workflows/build-title.yml` |
 
