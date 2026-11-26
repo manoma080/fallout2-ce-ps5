@@ -79,4 +79,4 @@ rm -rf "$out/$title_id" "$out/$title_id.zip" "$out/$title_id.zip.sha256" "$out/s
 mv "$stage_dir/$title_id" "$stage_dir/$title_id.zip" "$stage_dir/$title_id.zip.sha256" "$stage_dir/self-inspect.txt" "$out/"
 
 echo "Staged $out/$title_id.zip"
-(cd "$out" && sha256sum "$title_id/eboot.bin" "$title_id/sce_module/libc.prx" "$title_id.zip")
+(cd "$out" && sha256sum "$title_id/eboot.bin" "$title_id/lapy.elf" "$title_id/sce_module/libc.prx" "$title_id.zip")

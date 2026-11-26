@@ -1,0 +1,1512 @@
+diff --git a/ps5/NOTICES.md b/ps5/NOTICES.md
+index 107e71c..af8a00e 100644
+--- a/ps5/NOTICES.md
++++ b/ps5/NOTICES.md
+@@ -11,4 +11,5 @@ The linked GPL-3.0 runtime and the engine's noncommercial Sustainable Use Licens
+ 
+ The CE text-dialog adapter uses the PS5 IME ABI described in the pinned SDL fork; it does not enable SDL's PS5 keyboard backend.
+ 
+-- `/data` elevation client, storage root rediscovery, and one-time state migration adapted from [BlackBearReloaded/ps5-native-app-boilerplate](https://github.com/BlackBearReloaded/ps5-native-app-boilerplate) / PS5-Lapy-JB-Daemon (`GPL-3.0-or-later`).
++- `/data` elevation client, loopback helper push, storage root rediscovery, and one-time state migration adapted from [`manoma080/ps5-native-app-boilerplate@44ae1dab`](https://github.com/manoma080/ps5-native-app-boilerplate/tree/44ae1dab529654eac795d2a7c4f5a0425102b8d7) (`examples/sandbox-elevation`, authored by BlackBearReloaded, `GPL-3.0-or-later`), speaking ArkSama's `PS5-Lapy-JB-Daemon` elevation contract.
++- Bundled `lapy.elf` (`PPSA99742` one-shot helper) is built from [`mpereiraesaa/PS5-Lapy-JB-Daemon@57fcc19b`](https://github.com/mpereiraesaa/PS5-Lapy-JB-Daemon/commit/57fcc19b7f57e46c823d6f2a6c6233ebf3288079) (MIT, with `lapy_elevation_protocol.h` under `LGPL-2.1-or-later`; original project by ArkSama / Team PHU) via `ps5/native/build-lapy-helper.py` (`GPL-3.0-or-later`), using pinned `ps5log` (`GPL-3.0-or-later`) and `ps5-payload-dev/sdk` v0.42 (`GPL-3.0`); its licence texts are staged as `licenses/Lapy-MIT.txt` and `licenses/lapy-helper-GPL-3.0.txt`.
+diff --git a/ps5/README.md b/ps5/README.md
+index 097c98b..fad9d87 100644
+--- a/ps5/README.md
++++ b/ps5/README.md
+@@ -99,9 +99,13 @@ This is a whole-framebuffer scale, not a per-widget UI scale. It is the only kno
+ 
+ ### Storage and first console run
+ 
+-- Read-only inputs: place lowercase `master.dat` and `critter.dat` from your own installed PC copy under the installed title's `fallout2/` folder (`/data/homebrew/PPSA99742/fallout2/` over FTP). Without elevation the title opens `/app0/fallout2/`; when a resident Lapy JB Daemon grants `/data` access (which hides the `/app0` sandbox root), the title rediscovers its app directory (`<app_dir>/fallout2/`, probing `/app0`, `/system_ex/app/<TITLE_ID>`, `/data/homebrew/<TITLE_ID>`, `/mnt/sandbox/<TITLE_ID>_000/app0` for `eboot.bin`). Optional inputs there are `patch000.dat` and contiguous `patchNNN.dat`, loose `data/`, `sound/music/` (or `data/sound/music/`), `ce.dat`, and `f2_res.dat`. Start without mods or existing saves. No executable from the PC installation is needed.
+-- Writable state: when a resident Lapy JB Daemon grants `/data` access at single-threaded startup and `/data/fallout2` can be created, state lives in `/data/fallout2/` (`fallout2.cfg`, `data/SAVEGAME/`, map/automap/proto scratch under `data/`, `mods/`). If `/data` access is unavailable or `/data/fallout2` cannot be created, state falls back to `/download0/fallout2/`.
+-- One-time migration: when `/data/fallout2` is granted and completely empty (no `.migrated` marker and no other entries), startup copies `fallout2.cfg` and the `SAVEGAME`, `MAPS`, and `data` trees from `/download0/fallout2` (or `/mnt/sandbox/<TITLE_ID>_000/download0/fallout2`) without overwriting existing files, skipping `.tmp` leftovers and `.log` files, and writes `/data/fallout2/.migrated` only if every copy succeeds. Startup emits one line: `[f2-ps5] storage access=<status> route=<existing|resident|none> app=<app_dir> data=<root> migrated=<n>`.
+-- `bash ps5/test-data-elevation.sh` verifies the resident elevation protocol, fallback to `/download0/fallout2`, app-dir rediscovery, one-time migration semantics, and absence of networking/helper code.
++- Read-only inputs: place lowercase `master.dat` and `critter.dat` from your own installed PC copy under the installed title's `fallout2/` folder (`/data/homebrew/PPSA99742/fallout2/` over FTP). Without elevation the title opens `/app0/fallout2/`; when `/data` elevation succeeds (which hides the `/app0` sandbox root), the title rediscovers its app directory (`<app_dir>/fallout2/`, probing `/app0`, `/system_ex/app/<TITLE_ID>`, `/data/homebrew/<TITLE_ID>`, `/mnt/sandbox/<TITLE_ID>_000/app0` for `eboot.bin`). Optional inputs there are `patch000.dat` and contiguous `patchNNN.dat`, loose `data/`, `sound/music/` (or `data/sound/music/`), `ce.dat`, and `f2_res.dat`. Start without mods or existing saves. No executable from the PC installation is needed.
++- Writable state and elevation routes: at single-threaded startup before SDL/storage initialization, `ps5::prepareStorage()` selects one of four routes in strict order:
++  1. `route=existing`: probe `/data` (create/write/read/remove a PID-specific probe and list `/data`); if already writable and listable, use `/data/fallout2/`.
++  2. `route=resident`: otherwise publish `/download0/elevate_proc` for a separately installed resident Lapy JB Daemon and wait up to the bounded poll/grace window; if granted, use `/data/fallout2/`.
++  3. `route=helper`: otherwise (only if no resident daemon claimed `/download0/elevate_proc`) cancel the request file, connect with bounded timeouts to the homebrew ELF loader listening on loopback `127.0.0.1:9021`, stream the bundled `/app0/lapy.elf` one-shot helper, complete the 24-byte `ELV1` exchange, and re-probe `/data`; if granted, use `/data/fallout2/`. This route requires a loader listening on `127.0.0.1:9021`; if nothing is listening or the push is rejected, it fails cleanly.
++  4. `route=none`: otherwise clean up any `/download0` request/result markers and fall back to sandbox storage (`/download0/fallout2/`).
++- One-time migration: when `/data/fallout2` is granted and completely empty (no `.migrated` marker and no other entries), startup copies `fallout2.cfg` and the `SAVEGAME`, `MAPS`, and `data` trees from `/download0/fallout2` (or `/mnt/sandbox/<TITLE_ID>_000/download0/fallout2`) without overwriting existing files, skipping `.tmp` leftovers and `.log` files, and writes `/data/fallout2/.migrated` only if every copy succeeds. Startup emits exactly one summary line: `[f2-ps5] storage access=<status> route=<existing|resident|helper|none> app=<app_dir> data=<root> migrated=<n>`.
++- `bash ps5/test-data-elevation.sh` verifies all four elevation routes (`existing`, `resident`, `helper`, `none` including closed loader port and rejected push), `/download0/fallout2` fallback, app-dir rediscovery, one-time migration semantics, and cleanup on failure paths.
+ - Startup opens the exact base archives and tests state writes by creating, reading back, and removing exclusive markers before initializing the game. `storage ready` means preflight passed, not that the archives parsed. On a console, check startup first with missing and then present data, reach the main menu, verify display/audio/controller, start a game, save, quit, relaunch, and reload. Change a preference and verify it also survives restart.
+ - **Local test only:** the pinned engine uses SUL and the borrowed linked runtime is GPL-3.0. The licences are incompatible, so the combined binary must not be published in any form; see the repository NOTICE.md. No source or binary was uploaded.
+diff --git a/ps5/build.sh b/ps5/build.sh
+index 08a390b..03d2e85 100755
+--- a/ps5/build.sh
++++ b/ps5/build.sh
+@@ -30,6 +30,9 @@ bash "$ps5/tools/build-native-tools.sh"
+ bash "$ps5/tools/rebuild-libc.sh"
+ bash "$ps5/tools/build-runtime.sh"
+ 
++title_id=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["titleId"])' "$ps5/sce_sys/param.json")
++python3 "$ps5/native/build-lapy-helper.py" "$title_id" "$ps5/build/lapy/$title_id"
++
+ install_if_changed() {
+     if [[ -e $2 ]] && cmp -s "$1" "$2"; then return 0; fi
+     install -m644 "$1" "$2"
+diff --git a/ps5/stage.sh b/ps5/stage.sh
+index eedd729..537cfd6 100755
+--- a/ps5/stage.sh
++++ b/ps5/stage.sh
+@@ -41,6 +41,10 @@ if hashlib.sha256(data).hexdigest() != sys.argv[2]:
+     raise SystemExit('icon0.png is not the pinned launcher artwork')
+ PY
+ title=$(python3 -c 'import json,re,sys; v=json.load(open(sys.argv[1])); t=v["titleId"]; assert re.fullmatch(r"PPSA[0-9]{5}", t) and re.fullmatch(r"UP9000-"+t+r"_00-[A-Z0-9]{16}", v["contentId"]); print(t)' "$param")
++lapy_dir="$ps5/build/lapy/$title"
++for f in lapy.elf lapy-manifest.json Lapy-MIT.txt; do
++    [[ -f $lapy_dir/$f ]] || { echo "Missing Lapy helper output $lapy_dir/$f; run ps5/build.sh first." >&2; exit 1; }
++done
+ app="$output/$title"
+ [[ ! -e $app && ! -e $output/$title.zip ]] || { printf 'Output already exists: %s\n' "$app" >&2; exit 1; }
+ mkdir -p "$output"
+@@ -88,17 +92,45 @@ for lib in fpattern lodepng stb_vorbis; do
+     cp "$ps5/../third_party/$lib/LICENSE" "$stage/licenses/$lib.txt"
+ done
+ cp "$ps5/NOTICES.md" "$stage/licenses/"
++cp "$lapy_dir/lapy.elf" "$stage/lapy.elf"
++cp "$lapy_dir/lapy-manifest.json" "$stage/lapy-manifest.json"
++cp "$lapy_dir/Lapy-MIT.txt" "$stage/licenses/Lapy-MIT.txt"
++cp "$native/LICENSE" "$stage/licenses/lapy-helper-GPL-3.0.txt"
++python3 - "$stage" "$title" <<'PY'
++import hashlib, json, pathlib, sys
++stage, title = pathlib.Path(sys.argv[1]), sys.argv[2]
++elf = stage / 'lapy.elf'
++elf_bytes = elf.read_bytes()
++assert elf_bytes[:6] == b'\x7fELF\x02\x01', 'lapy.elf is not a little-endian ELF64'
++elf_sha = hashlib.sha256(elf_bytes).hexdigest()
++manifest = json.loads((stage / 'lapy-manifest.json').read_text(encoding='utf-8'))
++expected = {
++    'schema': 'lapy-owned-build/1',
++    'target_title': title,
++    'mode': 'elf-helper',
++    'max_requests': 1,
++    'service': False,
++    'require_client_result': False,
++    'console_validated': False,
++    'features': ['root_layout_probe_retry'],
++    'protocol_sha256': 'bb02c4aa814eaba7a7a423a31b29ff41f786212c2953678cf29434e85fa0f869',
++    'elf_sha256': elf_sha,
++}
++for k, v in expected.items():
++    assert manifest.get(k) == v, f'lapy-manifest {k}: {manifest.get(k)!r} != {v!r}'
++PY
+ python3 - "$work" "$title" <<'PY'
+ import pathlib, sys, zipfile
+ root, title = pathlib.Path(sys.argv[1]), sys.argv[2]
+ # Explicit allowlist: no game data, user cfg, saves or build tree. The one
+ # shipped cfg is the commented control override that sits beside the user's game data.
+-paths = ['eboot.bin', 'sce_module/libc.prx', 'sce_sys/param.json', 'sce_sys/icon0.png',
+-    'fallout2/control-override.cfg']
++paths = ['eboot.bin', 'lapy.elf', 'lapy-manifest.json', 'sce_module/libc.prx',
++    'sce_sys/param.json', 'sce_sys/icon0.png', 'fallout2/control-override.cfg']
+ paths += ['licenses/' + name for name in (
+-    'Fallout2-CE.txt', 'OpenRCT2-PS5.txt', 'ps5-native-tooling.txt', 'SDL2.txt',
+-    'zlib.txt', 'fpattern.txt', 'lodepng.txt', 'stb_vorbis.txt', 'NOTICES.md')]
+-assert len(paths) == 14, len(paths)
++    'Fallout2-CE.txt', 'Lapy-MIT.txt', 'OpenRCT2-PS5.txt', 'ps5-native-tooling.txt',
++    'lapy-helper-GPL-3.0.txt', 'SDL2.txt', 'zlib.txt', 'fpattern.txt',
++    'lodepng.txt', 'stb_vorbis.txt', 'NOTICES.md')]
++assert len(paths) == 18, len(paths)
+ app = root / title
+ assert {str(p.relative_to(app)) for p in app.rglob('*') if p.is_file()} == set(paths)
+ ordered = sorted(paths)
+diff --git a/ps5/test-data-elevation.sh b/ps5/test-data-elevation.sh
+index 4b2dead..c59dd9b 100755
+--- a/ps5/test-data-elevation.sh
++++ b/ps5/test-data-elevation.sh
+@@ -8,7 +8,8 @@ cleanup() {
+ }
+ trap cleanup EXIT
+ 
+-# Guard: no networking/helper code and mandatory attribution in the new elevation/storage files.
++# Guard: mandatory attribution in all elevation/storage files, and no networking/helper
++# code anywhere in src/platform/ps5 outside elevation.{h,cc}.
+ new_files=(
+     src/platform/ps5/elevation.h
+     src/platform/ps5/elevation.cc
+@@ -19,14 +20,22 @@ new_files=(
+ )
+ for f in "${new_files[@]}"; do
+     grep -Fq 'BlackBearReloaded' "$f" || { echo "missing attribution in $f" >&2; exit 1; }
++    grep -Fq 'ps5-native-app-boilerplate' "$f" || { echo "missing boilerplate reference in $f" >&2; exit 1; }
++    grep -Fq 'ArkSama' "$f" || { echo "missing ArkSama reference in $f" >&2; exit 1; }
+     grep -Fq 'SPDX-License-Identifier: GPL-3.0-or-later' "$f" || { echo "missing SPDX in $f" >&2; exit 1; }
+-    if grep -Eq 'sceNet|socket\(|lapy\.elf|helper_path|9021' "$f"; then
+-        echo "forbidden network/helper code in $f" >&2
++done
++
++for f in src/platform/ps5/*; do
++    case "$f" in
++    src/platform/ps5/elevation.h | src/platform/ps5/elevation.cc) continue ;;
++    esac
++    if grep -Eq 'sceNet|socket\(|lapy\.elf|9021' "$f"; then
++        echo "unexpected network/helper code in $f" >&2
+         exit 1
+     fi
+ done
+ 
+-"${CXX:-c++}" -std=c++17 -Wall -Wextra -Werror -DFALLOUT_PS5 -Isrc \
++"${CXX:-c++}" -std=c++17 -pthread -Wall -Wextra -Werror -DFALLOUT_PS5 -Isrc \
+     ps5/tests/data_elevation_test.cc \
+     src/platform/ps5/elevation.cc \
+     src/platform/ps5/migrate.cc \
+diff --git a/ps5/test-keyboard-link.sh b/ps5/test-keyboard-link.sh
+index 561c8dd..2a32a1d 100644
+--- a/ps5/test-keyboard-link.sh
++++ b/ps5/test-keyboard-link.sh
+@@ -48,6 +48,12 @@ grep -q 'NEEDED.*libSceImeDialog\.sprx' <<< "$needed"
+ for fn in Init GetStatus GetResult Term Abort; do
+     grep -E -q " UND +sceImeDialog${fn}$" <<< "$symbols"
+ done
++
++# Loopback helper push uses libSceNet.sprx exclusively inside elevation.
++grep -q 'NEEDED.*libSceNet\.sprx' <<< "$needed"
++for fn in Socket Setsockopt Connect Send Recv SocketClose; do
++    grep -E -q " UND +sceNet${fn}$" <<< "$symbols"
++done
+ grep -q 'requestTextDialog' <<< "$symbols"
+ objdump -dC "$pie" | awk '
+     /^[[:xdigit:]]+ </ { caller = $0 }
+diff --git a/ps5/tests/data_elevation_test.cc b/ps5/tests/data_elevation_test.cc
+index bec9b92..a400bb1 100644
+--- a/ps5/tests/data_elevation_test.cc
++++ b/ps5/tests/data_elevation_test.cc
+@@ -2,15 +2,21 @@
+ #include "platform/ps5/migrate.h"
+ #include "platform/ps5/storage.h"
+ 
++#include <arpa/inet.h>
++#include <atomic>
+ #include <cassert>
+ #include <cerrno>
++#include <cstdint>
+ #include <cstdio>
+ #include <cstdlib>
+ #include <cstring>
+ #include <dirent.h>
+ #include <fcntl.h>
++#include <netinet/in.h>
+ #include <string>
++#include <sys/socket.h>
+ #include <sys/stat.h>
++#include <thread>
+ #include <unistd.h>
+ #include <vector>
+ 
+@@ -106,24 +112,280 @@ std::string makeTempRoot(const std::string& base, const std::string& name) {
+     return root;
+ }
+ 
++std::string makeFakeHelperElf() {
++    std::string elf("\x7f""ELF\x02\x01\x01", 7);
++    elf.append(5100, 'H');
++    return elf;
++}
++
++bool download0Clean(const std::string& root, pid_t pid) {
++    return !exists(root + "/download0/elevate_proc") &&
++           !exists(root + "/download0/.elevate_proc." + std::to_string(static_cast<long>(pid))) &&
++           !exists(root + "/download0/lapy_owned_result");
++}
++
++bool sendChunked(int fd, const void* data, std::size_t len, std::size_t maxChunk = 7) {
++    const auto* p = static_cast<const std::uint8_t*>(data);
++    while (len > 0) {
++        const std::size_t step = std::min(len, maxChunk);
++        const ssize_t w = ::send(fd, p, step, MSG_NOSIGNAL);
++        if (w <= 0) return false;
++        p += w;
++        len -= static_cast<std::size_t>(w);
++    }
++    return true;
++}
++
++bool recvExact(int fd, void* data, std::size_t len) {
++    auto* p = static_cast<std::uint8_t*>(data);
++    while (len > 0) {
++        const ssize_t r = ::recv(fd, p, len, 0);
++        if (r < 0 && errno == EINTR) continue;
++        if (r <= 0) return false;
++        p += r;
++        len -= static_cast<std::size_t>(r);
++    }
++    return true;
++}
++
++struct MockLoader {
++    enum class Mode {
++        grant,
++        reject_target_mismatch,
++        reject_apply_failed,
++        protocol_error,
++        stall_and_close,
++        ok_without_chmod,
++        expect_prepare_failed,
++    };
++
++    int listenFd = -1;
++    std::uint16_t port = 0;
++    std::atomic<int> connections{0};
++    std::atomic<bool> stopFlag{false};
++    std::thread worker;
++
++    std::string expectedElf;
++    std::string dataDirToGrant;
++    Mode mode = Mode::grant;
++    elevation::wire::Message observedRequest{};
++    elevation::wire::Message observedPrepared{};
++
++    void start(Mode m, std::string elfBytes, std::string dataDir) {
++        mode = m;
++        expectedElf = std::move(elfBytes);
++        dataDirToGrant = std::move(dataDir);
++
++        listenFd = ::socket(AF_INET, SOCK_STREAM, 0);
++        assert(listenFd >= 0);
++        int yes = 1;
++        assert(::setsockopt(listenFd, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof(yes)) == 0);
++
++        struct sockaddr_in addr{};
++        addr.sin_family = AF_INET;
++        addr.sin_port = 0;
++        addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
++        assert(::bind(listenFd, reinterpret_cast<struct sockaddr*>(&addr), sizeof(addr)) == 0);
++        assert(::listen(listenFd, 4) == 0);
++
++        socklen_t len = sizeof(addr);
++        assert(::getsockname(listenFd, reinterpret_cast<struct sockaddr*>(&addr), &len) == 0);
++        port = ntohs(addr.sin_port);
++        assert(port != 0);
++
++        worker = std::thread([this]() { run(); });
++    }
++
++    void run() {
++        const int client = ::accept(listenFd, nullptr, nullptr);
++        if (client < 0) return;
++        ++connections;
++
++        if (!expectedElf.empty()) {
++            std::string gotElf(expectedElf.size(), '\0');
++            if (!recvExact(client, gotElf.data(), gotElf.size())) {
++                ::close(client);
++                return;
++            }
++            assert(gotElf == expectedElf);
++        }
++
++        if (mode == Mode::stall_and_close) {
++            while (!stopFlag.load()) {
++                ::usleep(10000);
++            }
++            ::close(client);
++            return;
++        }
++
++        if (!recvExact(client, &observedRequest, sizeof(observedRequest))) {
++            ::close(client);
++            return;
++        }
++        assert(elevation::wire::validate(observedRequest) == elevation::Status::ok);
++        assert(observedRequest.kind == elevation::wire::Kind::request);
++
++        if (mode == Mode::reject_target_mismatch) {
++            elevation::wire::Message resp = observedRequest;
++            resp.kind = elevation::wire::Kind::response;
++            resp.status = elevation::Status::target_mismatch;
++            (void)sendChunked(client, &resp, sizeof(resp));
++            ::close(client);
++            return;
++        }
++
++        if (mode == Mode::protocol_error) {
++            elevation::wire::Message bad = observedRequest;
++            bad.magic = 0xdeadbeef;
++            (void)sendChunked(client, &bad, sizeof(bad));
++            ::close(client);
++            return;
++        }
++
++        elevation::wire::Message prepare = observedRequest;
++        prepare.kind = elevation::wire::Kind::prepare;
++        prepare.status = elevation::Status::ok;
++        assert(sendChunked(client, &prepare, sizeof(prepare)));
++
++        assert(recvExact(client, &observedPrepared, sizeof(observedPrepared)));
++        assert(observedPrepared.kind == elevation::wire::Kind::prepared);
++        assert(observedPrepared.pid == observedRequest.pid);
++
++        if (mode == Mode::expect_prepare_failed) {
++            assert(observedPrepared.status == elevation::Status::prepare_failed);
++            elevation::wire::Message resp = observedRequest;
++            resp.kind = elevation::wire::Kind::response;
++            resp.status = elevation::Status::ok;
++            (void)sendChunked(client, &resp, sizeof(resp));
++            ::close(client);
++            return;
++        }
++
++        assert(observedPrepared.status == elevation::Status::ok);
++
++        elevation::wire::Message resp = observedRequest;
++        resp.kind = elevation::wire::Kind::response;
++        if (mode == Mode::grant) {
++            assert(::chmod(dataDirToGrant.c_str(), 0700) == 0);
++            resp.status = elevation::Status::ok;
++        } else if (mode == Mode::ok_without_chmod) {
++            resp.status = elevation::Status::ok;
++        } else {
++            resp.status = elevation::Status::apply_failed;
++        }
++        (void)sendChunked(client, &resp, sizeof(resp));
++        ::close(client);
++    }
++
++    void stop() {
++        stopFlag.store(true);
++        if (listenFd >= 0) {
++            ::shutdown(listenFd, SHUT_RDWR);
++            ::close(listenFd);
++            listenFd = -1;
++        }
++        if (worker.joinable()) {
++            worker.join();
++        }
++    }
++
++    ~MockLoader() { stop(); }
++};
++
++std::uint16_t allocateClosedLoopbackPort() {
++    const int fd = ::socket(AF_INET, SOCK_STREAM, 0);
++    assert(fd >= 0);
++    struct sockaddr_in addr{};
++    addr.sin_family = AF_INET;
++    addr.sin_port = 0;
++    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
++    assert(::bind(fd, reinterpret_cast<struct sockaddr*>(&addr), sizeof(addr)) == 0);
++    socklen_t len = sizeof(addr);
++    assert(::getsockname(fd, reinterpret_cast<struct sockaddr*>(&addr), &len) == 0);
++    const std::uint16_t port = ntohs(addr.sin_port);
++    assert(port != 0);
++    assert(::close(fd) == 0);
++    return port;
++}
++
+ void testDefaults() {
+     elevation::Options opts;
+     assert(opts.residentPolls == 30);
+     assert(opts.gracePolls == 20);
+     assert(opts.pollIntervalUs == 50000);
++    assert(opts.helperPort == 9021);
++    assert(opts.connectTimeoutUs == 2000000);
++    assert(opts.ioTimeoutUs == 5000000);
++}
++
++void testWireAbiGolden() {
++    elevation::wire::Message req{};
++    req.pid = 4242;
++    const std::array<std::uint8_t, 24> golden{
++        'E', 'L', 'V', '1', 1, 0, 24, 0,
++        1, 0, 0, 0,
++        1, 0, 0, 0,
++        0x92, 0x10, 0, 0,
++        0, 0, 0, 0
++    };
++    assert(std::memcmp(&req, golden.data(), golden.size()) == 0);
++    assert(elevation::wire::validate(req) == elevation::Status::ok);
+ }
+ 
+ void testProbeSuccessExisting(const std::string& base) {
+     const std::string root = makeTempRoot(base, "probe-existing");
+-    elevation::Options opts;
+-    opts.rootPrefix = root;
+-    opts.pid = 4242;
++    std::string logPath = root + "/startup.log";
++    FILE* logFile = std::fopen(logPath.c_str(), "wb");
++    assert(logFile != nullptr);
+ 
+-    assert(elevation::request(opts) == elevation::Status::ok);
+-    assert(std::string(elevation::path()) == "existing");
++    StorageOptions opts;
++    opts.elevation.rootPrefix = root;
++    opts.elevation.pid = 4242;
++    opts.elevation.helperPort = allocateClosedLoopbackPort();
++    opts.logStream = logFile;
++    const StorageLayout layout = prepareStorage(opts);
++    std::fclose(logFile);
++
++    assert(layout.granted());
++    assert(std::string(layout.route) == "existing");
++    assert(layout.stateRoot == root + "/data/fallout2");
+     assert(!exists(root + "/data/.f2_probe_4242"));
+-    assert(!exists(root + "/download0/elevate_proc"));
+-    assert(!exists(root + "/download0/lapy_owned_result"));
++    assert(download0Clean(root, 4242));
++    assert(readFile(logPath) ==
++           "[f2-ps5] storage access=ok route=existing app=" + root + "/app0 data=" +
++               root + "/data/fallout2 migrated=0\n");
++}
++
++void testShadowMountUnlistableDataFallsThrough(const std::string& base) {
++    const std::string root = makeTempRoot(base, "shadowmount-unlistable");
++    // 0300 permits open/write/read of known path in some setups, or at least blocks opendir("/data").
++    // Run as non-root user: 0311 permits creating/writing/reading/unlinking files inside data/,
++    // while opendir("/data") fails with EACCES.
++    assert(::chmod((root + "/data").c_str(), 0311) == 0);
++
++    std::string logPath = root + "/startup.log";
++    FILE* logFile = std::fopen(logPath.c_str(), "wb");
++    assert(logFile != nullptr);
++
++    StorageOptions opts;
++    opts.elevation.rootPrefix = root;
++    opts.elevation.pid = 4244;
++    opts.elevation.residentPolls = 1;
++    opts.elevation.gracePolls = 1;
++    opts.elevation.sleepFn = [](unsigned) {};
++    opts.elevation.helperPort = allocateClosedLoopbackPort();
++    opts.logStream = logFile;
++    const StorageLayout layout = prepareStorage(opts);
++    std::fclose(logFile);
++
++    assert(!layout.granted());
++    assert(layout.access == elevation::Status::unavailable);
++    assert(std::string(layout.route) == "none");
++    assert(layout.stateRoot == root + "/download0/fallout2");
++    assert(download0Clean(root, 4244));
++    assert(readFile(logPath) ==
++           "[f2-ps5] storage access=unavailable route=none app=" + root + "/app0 data=" +
++               root + "/download0/fallout2 migrated=0\n");
+ }
+ 
+ void testProbeMismatchHardFailure(const std::string& base) {
+@@ -145,20 +407,29 @@ void testProbeMismatchHardFailure(const std::string& base) {
+     assert(std::string(elevation::path()) == "none");
+     assert(publishCount == 0);
+     assert(!exists(root + "/data/.f2_probe_4243"));
+-    assert(!exists(root + "/download0/elevate_proc"));
+-    assert(!exists(root + "/download0/lapy_owned_result"));
++    assert(download0Clean(root, 4243));
+ }
+ 
+ void testProbeEaccesAndResidentGrant(const std::string& base) {
+     const std::string root = makeTempRoot(base, "resident-grant");
+     assert(::chmod((root + "/data").c_str(), 0500) == 0);
++    writeFile(root + "/app0/lapy.elf", makeFakeHelperElf());
++
++    // Even if a loader is listening, resident daemon wins first and helper is never contacted.
++    MockLoader loader;
++    loader.start(MockLoader::Mode::grant, makeFakeHelperElf(), root + "/data");
+ 
+     int publishCount = 0;
+     unsigned sleeps = 0;
+-    elevation::Options opts;
+-    opts.rootPrefix = root;
+-    opts.pid = 1337;
+-    opts.renameFn = [&](const char* src, const char* dst) {
++    std::string logPath = root + "/startup.log";
++    FILE* logFile = std::fopen(logPath.c_str(), "wb");
++    assert(logFile != nullptr);
++
++    StorageOptions opts;
++    opts.elevation.rootPrefix = root;
++    opts.elevation.pid = 1337;
++    opts.elevation.helperPort = loader.port;
++    opts.elevation.renameFn = [&](const char* src, const char* dst) {
+         ++publishCount;
+         assert(std::string(src) == root + "/download0/.elevate_proc.1337");
+         assert(std::string(dst) == root + "/download0/elevate_proc");
+@@ -166,7 +437,7 @@ void testProbeEaccesAndResidentGrant(const std::string& base) {
+         assert(readFile(src) == "{\"PID\":1337}\n");
+         return ::rename(src, dst);
+     };
+-    opts.sleepFn = [&](unsigned us) {
++    opts.elevation.sleepFn = [&](unsigned us) {
+         assert(us == 50000);
+         ++sleeps;
+         if (sleeps == 3) {
+@@ -176,13 +447,23 @@ void testProbeEaccesAndResidentGrant(const std::string& base) {
+             assert(::chmod((root + "/data").c_str(), 0700) == 0);
+         }
+     };
++    opts.logStream = logFile;
+ 
+-    assert(elevation::request(opts) == elevation::Status::ok);
+-    assert(std::string(elevation::path()) == "resident");
++    const StorageLayout layout = prepareStorage(opts);
++    std::fclose(logFile);
++    loader.stop();
++
++    assert(layout.granted());
++    assert(std::string(layout.route) == "resident");
++    assert(layout.stateRoot == root + "/data/fallout2");
+     assert(publishCount == 1);
+     assert(sleeps == 3);
++    assert(loader.connections.load() == 0);
+     assert(!exists(root + "/download0/.elevate_proc.1337"));
+     assert(readFile(root + "/download0/lapy_owned_result") == "DATA_OK=1 OPEN_ERRNO=0\n");
++    assert(readFile(logPath) ==
++           "[f2-ps5] storage access=ok route=resident app=" + root + "/app0 data=" +
++               root + "/data/fallout2 migrated=0\n");
+ }
+ 
+ void testEnoentClaimedGraceGrantAndTimeout(const std::string& base) {
+@@ -215,15 +496,21 @@ void testEnoentClaimedGraceGrantAndTimeout(const std::string& base) {
+         assert(readFile(root + "/download0/lapy_owned_result") == "DATA_OK=1 OPEN_ERRNO=0\n");
+     }
+ 
+-    // Subcase B: daemon claims elevate_proc and never grants -> 30 + 20 = 50 polls, timeout.
++    // Subcase B: daemon claims elevate_proc and never grants -> timeout, route=none, helper NOT launched.
+     {
+         const std::string root = makeTempRoot(base, "enoent-timeout");
+         assert(::chmod((root + "/data").c_str(), 0500) == 0);
++        writeFile(root + "/app0/lapy.elf", makeFakeHelperElf());
++
++        MockLoader loader;
++        loader.start(MockLoader::Mode::grant, makeFakeHelperElf(), root + "/data");
++
+         int publishCount = 0;
+         unsigned sleeps = 0;
+         elevation::Options opts;
+         opts.rootPrefix = root;
+         opts.pid = 2002;
++        opts.helperPort = loader.port;
+         opts.renameFn = [&](const char* src, const char* dst) {
+             ++publishCount;
+             return ::rename(src, dst);
+@@ -236,65 +523,223 @@ void testEnoentClaimedGraceGrantAndTimeout(const std::string& base) {
+         };
+ 
+         assert(elevation::request(opts) == elevation::Status::timeout);
+-        assert(std::string(elevation::path()) == "resident");
++        assert(std::string(elevation::path()) == "none");
+         assert(publishCount == 1);
+         assert(sleeps == 50);
++        loader.stop();
++        assert(loader.connections.load() == 0);
++        assert(!exists(root + "/download0/elevate_proc"));
+         assert(readFile(root + "/download0/lapy_owned_result") ==
+                "DATA_OK=0 OPEN_ERRNO=" + std::to_string(EACCES) + "\n");
+     }
+ }
+ 
+-void testCancelledGraceGrantAndTimeout(const std::string& base) {
+-    // Subcase A: daemon never claimed elevate_proc before cancel unlink, then grants during grace window.
+-    {
+-        const std::string root = makeTempRoot(base, "cancel-grant");
+-        assert(::chmod((root + "/data").c_str(), 0500) == 0);
+-        int publishCount = 0;
+-        unsigned sleeps = 0;
+-        elevation::Options opts;
+-        opts.rootPrefix = root;
+-        opts.pid = 3001;
+-        opts.renameFn = [&](const char* src, const char* dst) {
+-            ++publishCount;
+-            return ::rename(src, dst);
+-        };
+-        opts.sleepFn = [&](unsigned) {
+-            ++sleeps;
+-            if (sleeps == 33) {
+-                assert(!exists(root + "/download0/elevate_proc"));
+-                assert(::chmod((root + "/data").c_str(), 0700) == 0);
+-            }
+-        };
++void testCancelledGraceGrant(const std::string& base) {
++    const std::string root = makeTempRoot(base, "cancel-grant");
++    assert(::chmod((root + "/data").c_str(), 0500) == 0);
++    int publishCount = 0;
++    unsigned sleeps = 0;
++    elevation::Options opts;
++    opts.rootPrefix = root;
++    opts.pid = 3001;
++    opts.renameFn = [&](const char* src, const char* dst) {
++        ++publishCount;
++        return ::rename(src, dst);
++    };
++    opts.sleepFn = [&](unsigned) {
++        ++sleeps;
++        if (sleeps == 33) {
++            assert(!exists(root + "/download0/elevate_proc"));
++            assert(::chmod((root + "/data").c_str(), 0700) == 0);
++        }
++    };
+ 
+-        assert(elevation::request(opts) == elevation::Status::ok);
+-        assert(std::string(elevation::path()) == "resident");
+-        assert(publishCount == 1);
+-        assert(sleeps == 33);
+-        assert(readFile(root + "/download0/lapy_owned_result") == "DATA_OK=1 OPEN_ERRNO=0\n");
+-    }
++    assert(elevation::request(opts) == elevation::Status::ok);
++    assert(std::string(elevation::path()) == "resident");
++    assert(publishCount == 1);
++    assert(sleeps == 33);
++    assert(readFile(root + "/download0/lapy_owned_result") == "DATA_OK=1 OPEN_ERRNO=0\n");
++}
+ 
+-    // Subcase B: cancelled and never granted -> 30 + 20 = 50 polls, DATA_OK=0 OPEN_ERRNO=EACCES.
+-    {
+-        const std::string root = makeTempRoot(base, "cancel-timeout");
++void testHelperPushSuccessAndMigration(const std::string& base) {
++    const std::string root = makeTempRoot(base, "helper-grant");
++    const std::string fakeElf = makeFakeHelperElf();
++    writeFile(root + "/app0/lapy.elf", fakeElf);
++
++    // Also test post-elevation app-dir rediscovery when /app0/eboot.bin disappears after param.json read.
++    assert(::unlink((root + "/app0/eboot.bin").c_str()) == 0);
++    mkdirTree(root + "/data/homebrew/PPSA99742/fallout2");
++    writeFile(root + "/data/homebrew/PPSA99742/eboot.bin", "homebrew-elf");
++    assert(::chmod((root + "/data").c_str(), 0500) == 0);
++
++    mkdirTree(root + "/download0/fallout2");
++    writeFile(root + "/download0/fallout2/fallout2.cfg", "[sound]\nmusic=1\n");
++
++    MockLoader loader;
++    loader.start(MockLoader::Mode::grant, fakeElf, root + "/data");
++
++    int credCalls = 0;
++    unsigned sleeps = 0;
++    std::string logPath = root + "/startup.log";
++    FILE* logFile = std::fopen(logPath.c_str(), "wb");
++    assert(logFile != nullptr);
++
++    StorageOptions opts;
++    opts.elevation.rootPrefix = root;
++    opts.elevation.pid = 3101;
++    opts.elevation.residentPolls = 2;
++    opts.elevation.gracePolls = 2;
++    opts.elevation.helperPort = loader.port;
++    opts.elevation.prepareCredFn = [&]() {
++        ++credCalls;
++        return true;
++    };
++    opts.elevation.sleepFn = [&](unsigned) { ++sleeps; };
++    opts.logStream = logFile;
++
++    const StorageLayout layout = prepareStorage(opts);
++    std::fclose(logFile);
++    loader.stop();
++
++    assert(layout.granted());
++    assert(layout.access == elevation::Status::ok);
++    assert(std::string(layout.route) == "helper");
++    assert(layout.appDir == root + "/data/homebrew/PPSA99742");
++    assert(layout.assetRoot == root + "/data/homebrew/PPSA99742/fallout2");
++    assert(layout.stateRoot == root + "/data/fallout2");
++    assert(layout.migration.ran);
++    assert(layout.migration.copied == 1);
++    assert(layout.migration.failed == 0);
++    assert(exists(root + "/data/fallout2/.migrated"));
++    assert(readFile(root + "/data/fallout2/fallout2.cfg") == "[sound]\nmusic=1\n");
++
++    assert(loader.connections.load() == 1);
++    assert(loader.observedRequest.pid == 3101);
++    assert(loader.observedPrepared.pid == 3101);
++    assert(credCalls == 2); // 1 before resident publish, 1 on helper prepare
++    assert(download0Clean(root, 3101));
++
++    const std::string logText = readFile(logPath);
++    assert(logText.find('\n') == logText.size() - 1);
++    assert(logText ==
++           "[f2-ps5] storage access=ok route=helper app=" + root +
++               "/data/homebrew/PPSA99742 data=" + root + "/data/fallout2 migrated=1\n");
++}
++
++void testHelperLoaderNotListening(const std::string& base) {
++    const std::string root = makeTempRoot(base, "helper-port-closed");
++    writeFile(root + "/app0/lapy.elf", makeFakeHelperElf());
++    assert(::chmod((root + "/data").c_str(), 0500) == 0);
++    mkdirTree(root + "/download0/fallout2");
++    writeFile(root + "/download0/fallout2/fallout2.cfg", "sandbox-cfg");
++
++    const std::uint16_t closedPort = allocateClosedLoopbackPort();
++    std::string logPath = root + "/startup.log";
++    FILE* logFile = std::fopen(logPath.c_str(), "wb");
++    assert(logFile != nullptr);
++
++    StorageOptions opts;
++    opts.elevation.rootPrefix = root;
++    opts.elevation.pid = 3201;
++    opts.elevation.residentPolls = 1;
++    opts.elevation.gracePolls = 1;
++    opts.elevation.helperPort = closedPort;
++    opts.elevation.connectTimeoutUs = 250000;
++    opts.elevation.ioTimeoutUs = 250000;
++    opts.elevation.sleepFn = [](unsigned) {};
++    opts.logStream = logFile;
++
++    const StorageLayout layout = prepareStorage(opts);
++    std::fclose(logFile);
++
++    assert(!layout.granted());
++    assert(layout.access == elevation::Status::transport_error);
++    assert(std::string(layout.route) == "none");
++    assert(layout.appDir == root + "/app0");
++    assert(layout.assetRoot == root + "/app0/fallout2");
++    assert(layout.stateRoot == root + "/download0/fallout2");
++    assert(!layout.migration.ran);
++    assert(download0Clean(root, 3201));
++
++    const std::string logText = readFile(logPath);
++    assert(logText.find('\n') == logText.size() - 1);
++    assert(logText ==
++           "[f2-ps5] storage access=transport_error route=none app=" + root + "/app0 data=" +
++               root + "/download0/fallout2 migrated=0\n");
++}
++
++void testHelperPushRejectedAndFailurePaths(const std::string& base) {
++    struct Case {
++        const char* name;
++        MockLoader::Mode mode;
++        elevation::Status expectedStatus;
++        bool writeElf;
++        bool prepareCredOk;
++    };
++
++    const Case cases[] = {
++        {"reject-target", MockLoader::Mode::reject_target_mismatch, elevation::Status::target_mismatch, true, true},
++        {"reject-apply", MockLoader::Mode::reject_apply_failed, elevation::Status::apply_failed, true, true},
++        {"proto-err", MockLoader::Mode::protocol_error, elevation::Status::protocol_error, true, true},
++        {"io-timeout", MockLoader::Mode::stall_and_close, elevation::Status::transport_error, true, true},
++        {"ok-no-grant", MockLoader::Mode::ok_without_chmod, elevation::Status::timeout, true, true},
++        {"cred-fail", MockLoader::Mode::expect_prepare_failed, elevation::Status::prepare_failed, true, false},
++        {"missing-elf", MockLoader::Mode::grant, elevation::Status::unavailable, false, true},
++    };
++
++    const std::string fakeElf = makeFakeHelperElf();
++    for (int i = 0; i < static_cast<int>(sizeof(cases) / sizeof(cases[0])); ++i) {
++        const Case& tc = cases[i];
++        const std::string root = makeTempRoot(base, std::string("helper-") + tc.name);
+         assert(::chmod((root + "/data").c_str(), 0500) == 0);
+-        int publishCount = 0;
+-        unsigned sleeps = 0;
+-        elevation::Options opts;
+-        opts.rootPrefix = root;
+-        opts.pid = 3002;
+-        opts.renameFn = [&](const char* src, const char* dst) {
+-            ++publishCount;
+-            return ::rename(src, dst);
++        if (tc.writeElf) {
++            writeFile(root + "/app0/lapy.elf", fakeElf);
++        }
++
++        MockLoader loader;
++        if (tc.writeElf) {
++            loader.start(tc.mode, fakeElf, root + "/data");
++        }
++
++        int credCalls = 0;
++        std::string logPath = root + "/startup.log";
++        FILE* logFile = std::fopen(logPath.c_str(), "wb");
++        assert(logFile != nullptr);
++
++        const pid_t pid = 3300 + i;
++        StorageOptions opts;
++        opts.elevation.rootPrefix = root;
++        opts.elevation.pid = pid;
++        opts.elevation.residentPolls = 1;
++        opts.elevation.gracePolls = 1;
++        opts.elevation.helperPort = tc.writeElf ? loader.port : allocateClosedLoopbackPort();
++        opts.elevation.connectTimeoutUs = 150000;
++        opts.elevation.ioTimeoutUs = 150000;
++        opts.elevation.sleepFn = [](unsigned) {};
++        opts.elevation.prepareCredFn = [&]() {
++            ++credCalls;
++            // Succeed for resident publish (#1); fail on helper prepare (#2) when !prepareCredOk.
++            return tc.prepareCredOk || credCalls == 1;
+         };
+-        opts.sleepFn = [&](unsigned) { ++sleeps; };
++        opts.logStream = logFile;
+ 
+-        assert(elevation::request(opts) == elevation::Status::timeout);
+-        assert(std::string(elevation::path()) == "none");
+-        assert(publishCount == 1);
+-        assert(sleeps == 50);
+-        assert(!exists(root + "/download0/elevate_proc"));
+-        assert(readFile(root + "/download0/lapy_owned_result") ==
+-               "DATA_OK=0 OPEN_ERRNO=" + std::to_string(EACCES) + "\n");
++        const StorageLayout layout = prepareStorage(opts);
++        std::fclose(logFile);
++        loader.stop();
++
++        assert(!layout.granted());
++        assert(layout.access == tc.expectedStatus);
++        assert(std::string(layout.route) == "none");
++        assert(layout.stateRoot == root + "/download0/fallout2");
++        assert(!layout.migration.ran);
++        assert(download0Clean(root, pid));
++
++        const std::string logText = readFile(logPath);
++        assert(logText.find('\n') == logText.size() - 1);
++        assert(logText ==
++               std::string("[f2-ps5] storage access=") + elevation::statusName(tc.expectedStatus) +
++                   " route=none app=" + root + "/app0 data=" +
++                   root + "/download0/fallout2 migrated=0\n");
+     }
+ }
+ 
+@@ -490,15 +935,18 @@ void testMigrationEmptySkipOverwriteAndFailure(const std::string& base) {
+         opts.elevation.pid = 5006;
+         opts.elevation.residentPolls = 1;
+         opts.elevation.gracePolls = 1;
++        opts.elevation.helperPort = allocateClosedLoopbackPort();
+         opts.elevation.sleepFn = [](unsigned) {};
+         opts.logStream = nullptr;
+         const StorageLayout layout = prepareStorage(opts);
+ 
+         assert(!layout.granted());
++        assert(std::string(layout.route) == "none");
+         assert(layout.appDir == root + "/app0");
+         assert(layout.assetRoot == root + "/app0/fallout2");
+         assert(layout.stateRoot == root + "/download0/fallout2");
+         assert(!layout.migration.ran);
++        assert(download0Clean(root, 5006));
+     }
+ }
+ 
+@@ -550,11 +998,16 @@ int main() {
+     const std::string base(dir);
+ 
+     testDefaults();
++    testWireAbiGolden();
+     testProbeSuccessExisting(base);
++    testShadowMountUnlistableDataFallsThrough(base);
+     testProbeMismatchHardFailure(base);
+     testProbeEaccesAndResidentGrant(base);
+     testEnoentClaimedGraceGrantAndTimeout(base);
+-    testCancelledGraceGrantAndTimeout(base);
++    testCancelledGraceGrant(base);
++    testHelperPushSuccessAndMigration(base);
++    testHelperLoaderNotListening(base);
++    testHelperPushRejectedAndFailurePaths(base);
+     testFallbackWhenDataMkdirFails(base);
+     testMigrationEmptySkipOverwriteAndFailure(base);
+     testAppDirRediscoveryOrder(base);
+diff --git a/src/platform/ps5/elevation.cc b/src/platform/ps5/elevation.cc
+index 8b2c2bd..0dc8d51 100644
+--- a/src/platform/ps5/elevation.cc
++++ b/src/platform/ps5/elevation.cc
+@@ -1,25 +1,56 @@
+ /*
+- * Adapted from PS5-Lapy-JB-Daemon / ps5-native-app-boilerplate
++ * Adapted from ps5-native-app-boilerplate (examples/sandbox-elevation),
++ * speaking ArkSama's PS5-Lapy-JB-Daemon elevation contract.
+  * Copyright (C) 2026 BlackBearReloaded
+  * SPDX-License-Identifier: GPL-3.0-or-later
+  */
+ #include "platform/ps5/elevation.h"
+ 
++#include <algorithm>
+ #include <array>
+ #include <cerrno>
+ #include <cstdint>
+ #include <cstdio>
++#include <dirent.h>
+ #include <fcntl.h>
+ #include <limits>
+ #include <sys/stat.h>
+ #include <unistd.h>
+ 
++#if !defined(__PROSPERO__)
++#include <arpa/inet.h>
++#include <netinet/in.h>
++#include <poll.h>
++#include <sys/socket.h>
++#include <sys/time.h>
++#endif
++
+ namespace fallout::ps5::elevation {
+ 
+ namespace {
+ 
+ const char* selectedPath = "none";
+ 
++#if defined(__PROSPERO__)
++struct NetSockaddrIn {
++    std::uint8_t length;
++    std::uint8_t family;
++    std::uint16_t port;
++    std::uint32_t address;
++    std::uint16_t virtual_port;
++    std::uint8_t zero[6];
++};
++
++extern "C" {
++int sceNetConnect(int socket, const void* address, std::uint32_t address_length);
++int sceNetSend(int socket, const void* data, std::size_t length, int flags);
++int sceNetRecv(int socket, void* data, std::size_t length, int flags);
++int sceNetSetsockopt(int socket, int level, int option, const void* value, std::uint32_t size);
++int sceNetSocket(const char* name, int domain, int type, int protocol);
++int sceNetSocketClose(int socket);
++}
++#endif
++
+ class File {
+ public:
+     explicit File(int descriptor = -1) noexcept : descriptor_{descriptor} {}
+@@ -74,6 +105,10 @@ std::string prefixedPath(const Options& options, const char* absolutePath) {
+     return options.rootPrefix + absolutePath;
+ }
+ 
++bool prepareCredentials(const Options& options) noexcept {
++    return options.prepareCredFn ? options.prepareCredFn() : (::seteuid(::geteuid()) == 0);
++}
++
+ bool publishRequest(const Options& options, pid_t pid) noexcept {
+     std::array<char, 64> body{};
+     const int bodyLength = std::snprintf(body.data(), body.size(), "{\"PID\":%ld}\n", static_cast<long>(pid));
+@@ -106,7 +141,8 @@ bool publishRequest(const Options& options, pid_t pid) noexcept {
+ bool verifyData(const Options& options, pid_t pid, int& openError) noexcept {
+     constexpr std::array<char, 8> token{'L', 'A', 'P', 'Y', 'O', 'W', 'N', '\n'};
+     std::array<char, token.size()> actual{};
+-    const std::string probePath = prefixedPath(options, "/data/.f2_probe_") + std::to_string(static_cast<long>(pid));
++    const std::string dataDir = prefixedPath(options, "/data");
++    const std::string probePath = dataDir + "/.f2_probe_" + std::to_string(static_cast<long>(pid));
+ 
+     (void)::unlink(probePath.c_str());
+     File file{::open(probePath.c_str(), O_RDWR | O_CREAT | O_EXCL, 0600)};
+@@ -127,7 +163,18 @@ bool verifyData(const Options& options, pid_t pid, int& openError) noexcept {
+     }
+     (void)file.closeNow();
+     (void)::unlink(probePath.c_str());
+-    return passed;
++    if (!passed) return false;
++
++    // ShadowMountPlus 1.7 exposes /data file open/write inside a sandboxed app
++    // while refusing folder listing/lstat with EPERM. Require opendir("/data")
++    // so only genuine elevation satisfies the probe.
++    DIR* folder = ::opendir(dataDir.c_str());
++    if (folder == nullptr) {
++        openError = errno != 0 ? errno : EPERM;
++        return false;
++    }
++    (void)::closedir(folder);
++    return true;
+ }
+ 
+ bool waitForData(const Options& options, pid_t pid, unsigned polls, int& openError, bool& proofFailed) noexcept {
+@@ -155,68 +202,302 @@ void reportResult(int descriptor, bool dataOk, int openError) noexcept {
+     }
+ }
+ 
+-Status tryResident(const Options& options, pid_t pid) noexcept {
++struct ResidentResult {
++    Status status;
++    bool allowHelper;
++};
++
++ResidentResult tryResident(const Options& options, pid_t pid) noexcept {
+     const std::string resultPath = prefixedPath(options, "/download0/lapy_owned_result");
+     const std::string requestPath = prefixedPath(options, "/download0/elevate_proc");
+ 
+     File result{::open(resultPath.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644)};
+     if (result.get() < 0) {
+-        selectedPath = "none";
+-        return Status::unavailable;
++        return {Status::unavailable, true};
+     }
+     (void)::fchmod(result.get(), 0644);
+ 
+-    const bool credOk = options.prepareCredFn ? options.prepareCredFn() : (::seteuid(::geteuid()) == 0);
+-    if (!credOk) {
+-        selectedPath = "none";
+-        return Status::prepare_failed;
++    if (!prepareCredentials(options)) {
++        (void)result.closeNow();
++        (void)::unlink(resultPath.c_str());
++        return {Status::prepare_failed, false};
+     }
+ 
+     if (!publishRequest(options, pid)) {
+-        selectedPath = "none";
+-        return Status::transport_error;
++        (void)result.closeNow();
++        (void)::unlink(resultPath.c_str());
++        return {Status::transport_error, true};
+     }
+ 
+     int openError = 0;
+     bool proofFailed = false;
+     if (waitForData(options, pid, options.residentPolls, openError, proofFailed)) {
+         reportResult(result.get(), true, 0);
+-        selectedPath = "resident";
+-        return Status::ok;
++        return {Status::ok, false};
+     }
+     if (proofFailed) {
++        (void)::unlink(requestPath.c_str());
+         reportResult(result.get(), false, openError);
+-        selectedPath = "resident";
+-        return Status::apply_failed;
++        return {Status::apply_failed, false};
+     }
+ 
+     errno = 0;
+     if (::unlink(requestPath.c_str()) != 0) {
+         if (errno != ENOENT) {
+             reportResult(result.get(), false, openError);
+-            selectedPath = "resident";
+-            return Status::transport_error;
++            return {Status::transport_error, false};
+         }
+-        // ENOENT means the daemon already claimed elevate_proc; wait one grace window without republishing.
++        // ENOENT means the daemon already claimed elevate_proc; wait one grace window without launching the helper.
+         if (waitForData(options, pid, options.gracePolls, openError, proofFailed)) {
+             reportResult(result.get(), true, 0);
+-            selectedPath = "resident";
+-            return Status::ok;
++            return {Status::ok, false};
+         }
+         reportResult(result.get(), false, openError);
+-        selectedPath = "resident";
+-        return proofFailed ? Status::apply_failed : Status::timeout;
++        return {proofFailed ? Status::apply_failed : Status::timeout, false};
+     }
+ 
+     // Cancelled before claim; wait one grace window in case the daemon read it just before unlink.
+     if (waitForData(options, pid, options.gracePolls, openError, proofFailed)) {
+         reportResult(result.get(), true, 0);
+-        selectedPath = "resident";
+-        return Status::ok;
++        return {Status::ok, false};
+     }
+-    reportResult(result.get(), false, openError);
+-    selectedPath = proofFailed ? "resident" : "none";
+-    return proofFailed ? Status::apply_failed : Status::timeout;
++    if (proofFailed) {
++        reportResult(result.get(), false, openError);
++        return {Status::apply_failed, false};
++    }
++    (void)result.closeNow();
++    (void)::unlink(resultPath.c_str());
++    return {Status::timeout, true};
++}
++
++class LoopbackSocket {
++public:
++    LoopbackSocket() noexcept = default;
++    ~LoopbackSocket() { closeNow(); }
++    LoopbackSocket(const LoopbackSocket&) = delete;
++    LoopbackSocket& operator=(const LoopbackSocket&) = delete;
++
++    bool connectLoopback(std::uint16_t port, int connectTimeoutUs, int ioTimeoutUs) noexcept {
++        closeNow();
++        if (port == 0 || connectTimeoutUs <= 0 || ioTimeoutUs <= 0) {
++            return false;
++        }
++#if defined(__PROSPERO__)
++        const int sock = sceNetSocket("lapy_owned_helper", 2, 1, 6);
++        if (sock < 0) return false;
++        socket_ = sock;
++
++        constexpr int kSolSocket = 0xffff;
++        bool configured = true;
++        for (const int opt : {0x1105, 0x1106}) {
++            configured &= (sceNetSetsockopt(sock, kSolSocket, opt, &ioTimeoutUs, sizeof(ioTimeoutUs)) >= 0);
++        }
++        configured &= (sceNetSetsockopt(sock, kSolSocket, 0x1109, &connectTimeoutUs, sizeof(connectTimeoutUs)) >= 0);
++
++        const NetSockaddrIn endpoint{
++            sizeof(NetSockaddrIn),
++            2,
++            static_cast<std::uint16_t>((port << 8) | (port >> 8)),
++            0x0100007f,
++            0,
++            {0},
++        };
++        if (!configured || sceNetConnect(sock, &endpoint, sizeof(endpoint)) < 0) {
++            closeNow();
++            return false;
++        }
++        return true;
++#else
++        const int sock = ::socket(AF_INET, SOCK_STREAM, 0);
++        if (sock < 0) return false;
++        socket_ = sock;
++
++        const int flags = ::fcntl(sock, F_GETFL, 0);
++        if (flags < 0 || ::fcntl(sock, F_SETFL, flags | O_NONBLOCK) != 0) {
++            closeNow();
++            return false;
++        }
++
++        struct sockaddr_in endpoint{};
++        endpoint.sin_family = AF_INET;
++        endpoint.sin_port = htons(port);
++        endpoint.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
++
++        int rc = ::connect(sock, reinterpret_cast<const struct sockaddr*>(&endpoint), sizeof(endpoint));
++        if (rc != 0) {
++            if (errno != EINPROGRESS) {
++                closeNow();
++                return false;
++            }
++            const int timeoutMs = std::max(1, (connectTimeoutUs + 999) / 1000);
++            struct pollfd pfd{};
++            pfd.fd = sock;
++            pfd.events = POLLOUT;
++            int ready = 0;
++            do {
++                ready = ::poll(&pfd, 1, timeoutMs);
++            } while (ready < 0 && errno == EINTR);
++            if (ready <= 0) {
++                closeNow();
++                return false;
++            }
++            int soError = 0;
++            socklen_t soLen = sizeof(soError);
++            if (::getsockopt(sock, SOL_SOCKET, SO_ERROR, &soError, &soLen) != 0 || soError != 0) {
++                closeNow();
++                return false;
++            }
++        }
++
++        if (::fcntl(sock, F_SETFL, flags) != 0) {
++            closeNow();
++            return false;
++        }
++
++        struct timeval ioTv{};
++        ioTv.tv_sec = ioTimeoutUs / 1'000'000;
++        ioTv.tv_usec = ioTimeoutUs % 1'000'000;
++        if (::setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, &ioTv, sizeof(ioTv)) != 0 ||
++            ::setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &ioTv, sizeof(ioTv)) != 0) {
++            closeNow();
++            return false;
++        }
++        return true;
++#endif
++    }
++
++    bool sendAll(const void* data, std::size_t size) noexcept {
++        if (socket_ < 0) return false;
++        const auto* bytes = static_cast<const std::uint8_t*>(data);
++        while (size != 0) {
++#if defined(__PROSPERO__)
++            const int count = sceNetSend(socket_, bytes, size, 0);
++            if (count <= 0 || static_cast<std::size_t>(count) > size) {
++                return false;
++            }
++#else
++            const ssize_t count = ::send(socket_, bytes, size, MSG_NOSIGNAL);
++            if (count < 0) {
++                if (errno == EINTR) continue;
++                return false;
++            }
++            if (count == 0 || static_cast<std::size_t>(count) > size) {
++                return false;
++            }
++#endif
++            bytes += count;
++            size -= static_cast<std::size_t>(count);
++        }
++        return true;
++    }
++
++    bool recvAll(void* data, std::size_t size) noexcept {
++        if (socket_ < 0) return false;
++        auto* bytes = static_cast<std::uint8_t*>(data);
++        while (size != 0) {
++#if defined(__PROSPERO__)
++            const int count = sceNetRecv(socket_, bytes, size, 0);
++            if (count <= 0 || static_cast<std::size_t>(count) > size) {
++                return false;
++            }
++#else
++            const ssize_t count = ::recv(socket_, bytes, size, 0);
++            if (count < 0) {
++                if (errno == EINTR) continue;
++                return false;
++            }
++            if (count == 0 || static_cast<std::size_t>(count) > size) {
++                return false;
++            }
++#endif
++            bytes += count;
++            size -= static_cast<std::size_t>(count);
++        }
++        return true;
++    }
++
++    void closeNow() noexcept {
++        if (socket_ < 0) return;
++#if defined(__PROSPERO__)
++        (void)sceNetSocketClose(socket_);
++#else
++        (void)::close(socket_);
++#endif
++        socket_ = -1;
++    }
++
++private:
++    int socket_ = -1;
++};
++
++Status exchange(const Options& options, LoopbackSocket& sock, const wire::Message& req) noexcept {
++    if (!sock.sendAll(&req, sizeof(req))) {
++        return Status::transport_error;
++    }
++
++    wire::Message reply{};
++    if (!sock.recvAll(&reply, sizeof(reply))) {
++        return Status::transport_error;
++    }
++    if (wire::matches(reply, req, wire::Kind::response) && reply.status != Status::ok) {
++        return reply.status;
++    }
++    if (!wire::matches(reply, req, wire::Kind::prepare) || reply.status != Status::ok) {
++        return Status::protocol_error;
++    }
++
++    wire::Message prepared = req;
++    prepared.kind = wire::Kind::prepared;
++    if (!prepareCredentials(options)) {
++        prepared.status = Status::prepare_failed;
++    }
++
++    if (!sock.sendAll(&prepared, sizeof(prepared)) || !sock.recvAll(&reply, sizeof(reply))) {
++        return Status::transport_error;
++    }
++    if (!wire::matches(reply, req, wire::Kind::response)) {
++        return Status::protocol_error;
++    }
++    if (prepared.status != Status::ok) {
++        return Status::prepare_failed;
++    }
++    return reply.status;
++}
++
++Status runHelper(const Options& options, const wire::Message& req) noexcept {
++    const std::string helperPath = !options.helperPath.empty()
++        ? options.helperPath
++        : prefixedPath(options, "/app0/lapy.elf");
++
++    File helper{::open(helperPath.c_str(), O_RDONLY)};
++    if (helper.get() < 0) {
++        return Status::unavailable;
++    }
++
++    LoopbackSocket sock;
++    if (!sock.connectLoopback(options.helperPort, options.connectTimeoutUs, options.ioTimeoutUs)) {
++        return Status::transport_error;
++    }
++
++    std::size_t totalBytes = 0;
++    std::array<std::uint8_t, 4096> buffer{};
++    for (;;) {
++        const ssize_t count = ::read(helper.get(), buffer.data(), buffer.size());
++        if (count < 0) {
++            if (errno == EINTR) continue;
++            return Status::unavailable;
++        }
++        if (count == 0) break;
++        totalBytes += static_cast<std::size_t>(count);
++        if (!sock.sendAll(buffer.data(), static_cast<std::size_t>(count))) {
++            return Status::transport_error;
++        }
++    }
++    if (totalBytes == 0) {
++        return Status::unavailable;
++    }
++
++    return exchange(options, sock, req);
+ }
+ 
+ } // namespace
+@@ -251,6 +532,13 @@ Status request(const Options& options) noexcept {
+         }
+     }
+ 
++    wire::Message message{};
++    message.pid = static_cast<std::uint32_t>(pid);
++    message.capability = Capability::filesystem;
++    if (wire::validate(message) != Status::ok) {
++        return Status::invalid_request;
++    }
++
+     int openError = 0;
+     if (verifyData(options, pid, openError)) {
+         selectedPath = "existing";
+@@ -260,7 +548,26 @@ Status request(const Options& options) noexcept {
+         return Status::apply_failed;
+     }
+ 
+-    return tryResident(options, pid);
++    const ResidentResult resident = tryResident(options, pid);
++    if (resident.status == Status::ok) {
++        selectedPath = "resident";
++        return Status::ok;
++    }
++    if (!resident.allowHelper) {
++        return resident.status;
++    }
++
++    const Status helperStatus = runHelper(options, message);
++    if (helperStatus != Status::ok) {
++        return helperStatus;
++    }
++
++    bool proofFailed = false;
++    if (waitForData(options, pid, options.gracePolls, openError, proofFailed)) {
++        selectedPath = "helper";
++        return Status::ok;
++    }
++    return proofFailed ? Status::apply_failed : Status::timeout;
+ }
+ 
+ const char* path() noexcept {
+diff --git a/src/platform/ps5/elevation.h b/src/platform/ps5/elevation.h
+index 7662dfa..30ab5f6 100644
+--- a/src/platform/ps5/elevation.h
++++ b/src/platform/ps5/elevation.h
+@@ -1,5 +1,6 @@
+ /*
+- * Adapted from PS5-Lapy-JB-Daemon / ps5-native-app-boilerplate
++ * Adapted from ps5-native-app-boilerplate (examples/sandbox-elevation),
++ * speaking ArkSama's PS5-Lapy-JB-Daemon elevation contract.
+  * Copyright (C) 2026 BlackBearReloaded
+  * SPDX-License-Identifier: GPL-3.0-or-later
+  */
+@@ -8,11 +9,16 @@
+ 
+ #include <cstdint>
+ #include <functional>
++#include <limits>
+ #include <string>
+ #include <sys/types.h>
+ 
+ namespace fallout::ps5::elevation {
+ 
++enum class Capability : std::uint32_t {
++    filesystem = 1,
++};
++
+ enum class Status : std::uint32_t {
+     ok = 0,
+     invalid_request = 1,
+@@ -28,12 +34,75 @@ enum class Status : std::uint32_t {
+     timeout = 11,
+ };
+ 
++namespace wire {
++
++inline constexpr std::uint16_t kDefaultLoaderPort = 9021;
++inline constexpr int kDefaultConnectTimeoutUs = 2'000'000;
++inline constexpr int kDefaultIoTimeoutUs = 5'000'000;
++
++enum class Kind : std::uint32_t {
++    request = 1,
++    prepare = 2,
++    prepared = 3,
++    response = 4,
++};
++
++struct Message {
++    std::uint32_t magic = 0x31564c45; // "ELV1" little-endian
++    std::uint16_t version = 1;
++    std::uint16_t size = 24;
++    Kind kind = Kind::request;
++    Capability capability = Capability::filesystem;
++    std::uint32_t pid = 0;
++    Status status = Status::ok;
++};
++
++static_assert(sizeof(Message) == 24, "ELV1 wire message must be 24 bytes");
++#if defined(__BYTE_ORDER__) && defined(__ORDER_LITTLE_ENDIAN__)
++static_assert(__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__, "ELV1 wire protocol requires little-endian host");
++#endif
++
++constexpr Status validate(const Message& message) noexcept {
++    if (message.magic != Message{}.magic || message.size != sizeof(Message)) {
++        return Status::invalid_request;
++    }
++    if (message.version != Message{}.version) {
++        return Status::unsupported_version;
++    }
++    const auto kind = static_cast<std::uint32_t>(message.kind);
++    const auto status = static_cast<std::uint32_t>(message.status);
++    if (kind < static_cast<std::uint32_t>(Kind::request) ||
++        kind > static_cast<std::uint32_t>(Kind::response) ||
++        message.pid <= 1 ||
++        message.pid > static_cast<std::uint32_t>(std::numeric_limits<std::int32_t>::max()) ||
++        status > static_cast<std::uint32_t>(Status::timeout)) {
++        return Status::invalid_request;
++    }
++    if (message.capability != Capability::filesystem) {
++        return Status::unsupported_capability;
++    }
++    return Status::ok;
++}
++
++constexpr bool matches(const Message& message, const Message& request, Kind kind) noexcept {
++    return validate(message) == Status::ok &&
++           message.kind == kind &&
++           message.pid == request.pid &&
++           message.capability == request.capability;
++}
++
++} // namespace wire
++
+ struct Options {
+     std::string rootPrefix;
++    std::string helperPath;
+     pid_t pid = 0;
+     unsigned residentPolls = 30;
+     unsigned gracePolls = 20;
+     unsigned pollIntervalUs = 50000;
++    std::uint16_t helperPort = wire::kDefaultLoaderPort;
++    int connectTimeoutUs = wire::kDefaultConnectTimeoutUs;
++    int ioTimeoutUs = wire::kDefaultIoTimeoutUs;
+     std::function<void(unsigned)> sleepFn;
+     std::function<bool()> prepareCredFn;
+     std::function<int(const char*, const char*)> renameFn;
+diff --git a/src/platform/ps5/migrate.cc b/src/platform/ps5/migrate.cc
+index c6d30db..9bbab66 100644
+--- a/src/platform/ps5/migrate.cc
++++ b/src/platform/ps5/migrate.cc
+@@ -1,5 +1,6 @@
+ /*
+- * Adapted from PS5-Lapy-JB-Daemon / ps5-native-app-boilerplate
++ * Adapted from ps5-native-app-boilerplate (examples/sandbox-elevation),
++ * speaking ArkSama's PS5-Lapy-JB-Daemon elevation contract.
+  * Copyright (C) 2026 BlackBearReloaded
+  * SPDX-License-Identifier: GPL-3.0-or-later
+  */
+diff --git a/src/platform/ps5/migrate.h b/src/platform/ps5/migrate.h
+index d106977..cf94475 100644
+--- a/src/platform/ps5/migrate.h
++++ b/src/platform/ps5/migrate.h
+@@ -1,5 +1,6 @@
+ /*
+- * Adapted from PS5-Lapy-JB-Daemon / ps5-native-app-boilerplate
++ * Adapted from ps5-native-app-boilerplate (examples/sandbox-elevation),
++ * speaking ArkSama's PS5-Lapy-JB-Daemon elevation contract.
+  * Copyright (C) 2026 BlackBearReloaded
+  * SPDX-License-Identifier: GPL-3.0-or-later
+  */
+diff --git a/src/platform/ps5/storage.cc b/src/platform/ps5/storage.cc
+index 28548d3..bdb12a2 100644
+--- a/src/platform/ps5/storage.cc
++++ b/src/platform/ps5/storage.cc
+@@ -1,5 +1,6 @@
+ /*
+- * Adapted from PS5-Lapy-JB-Daemon / ps5-native-app-boilerplate
++ * Adapted from ps5-native-app-boilerplate (examples/sandbox-elevation),
++ * speaking ArkSama's PS5-Lapy-JB-Daemon elevation contract.
+  * Copyright (C) 2026 BlackBearReloaded
+  * SPDX-License-Identifier: GPL-3.0-or-later
+  */
+diff --git a/src/platform/ps5/storage.h b/src/platform/ps5/storage.h
+index fef7b50..7d8e903 100644
+--- a/src/platform/ps5/storage.h
++++ b/src/platform/ps5/storage.h
+@@ -1,5 +1,6 @@
+ /*
+- * Adapted from PS5-Lapy-JB-Daemon / ps5-native-app-boilerplate
++ * Adapted from ps5-native-app-boilerplate (examples/sandbox-elevation),
++ * speaking ArkSama's PS5-Lapy-JB-Daemon elevation contract.
+  * Copyright (C) 2026 BlackBearReloaded
+  * SPDX-License-Identifier: GPL-3.0-or-later
+  */

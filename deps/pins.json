@@ -66,6 +66,7 @@
         "tooling/native/app-symbols.map": "ps5/native/app-symbols.map",
         "tooling/native/app_crt.cpp": "ps5/native/app_crt.cpp",
         "tools/build-host-tools.sh": "ps5/native/build-host-tools.sh",
+        "tools/build-lapy-helper.py": "ps5/native/build-lapy-helper.py",
         "tooling/native/elf_object.cpp": "ps5/native/elf_object.cpp",
         "tooling/native/elf_object.hpp": "ps5/native/elf_object.hpp",
         "tooling/native/hash.hpp": "ps5/native/hash.hpp",
@@ -81,6 +82,25 @@
         "tooling/native/self_container.cpp": "ps5/native/self_container.cpp",
         "tooling/native/self_container.hpp": "ps5/native/self_container.hpp"
       }
+    },
+    {
+      "name": "PS5-Lapy-JB-Daemon",
+      "kind": "git",
+      "url": "https://github.com/mpereiraesaa/PS5-Lapy-JB-Daemon.git",
+      "ref": "refs/pull/50/head",
+      "pin": "57fcc19b7f57e46c823d6f2a6c6233ebf3288079",
+      "sha256": null,
+      "dest": "ps5/.deps/lapy/PS5-Lapy-JB-Daemon-57fcc19",
+      "license": "MIT"
+    },
+    {
+      "name": "ps5log",
+      "kind": "file",
+      "url": "https://raw.githubusercontent.com/mpereiraesaa/ps5-agc-gears/1ae1f9182abd2770c131b97419034fb85173c2dc/native/ps5log/ps5log.h",
+      "pin": "1ae1f9182abd2770c131b97419034fb85173c2dc",
+      "sha256": "394af67d0f8b60b3335deb53396e52855ea2daa50ca914a456ea7663f48900c6",
+      "dest": "ps5/.deps/lapy/ps5log-1ae1f918/ps5log.h",
+      "license": "GPL-3.0-or-later"
     }
   ],
   "vendored": [
@@ -105,6 +125,12 @@
     {
       "path": "ps5/native/build-host-tools.sh",
       "sha256": "c3ea9578eb9e86655ecf81d4b4c2847a2a58630aa6c935289156271295cd3912",
+      "license": "GPL-3.0-or-later",
+      "spdx_header": true
+    },
+    {
+      "path": "ps5/native/build-lapy-helper.py",
+      "sha256": "6633b6bb134592b1bb001bc39049c69d8c8572d0ee9f0b221826c463fbb3f60a",
       "license": "GPL-3.0-or-later",
       "spdx_header": true
     },
@@ -213,19 +239,32 @@
       }
     },
     {
+      "name": "lapy.elf",
+      "zip_member": "PPSA99742/lapy.elf",
+      "manifest_member": "PPSA99742/lapy-manifest.json",
+      "sha256": "700c56d3066ef57d894f8a983a52e9d5897a64fb71d80f3a5b5868b5c2699baf",
+      "size": 154992,
+      "protocol_sha256": "bb02c4aa814eaba7a7a423a31b29ff41f786212c2953678cf29434e85fa0f869",
+      "canonical_engine_path": "/tmp/fallout2-ce-build"
+    },
+    {
       "name": "title_zip",
       "title_id": "PPSA99742",
       "content_id": "UP9000-PPSA99742_00-FALLOUT2CEPS5000",
       "title_name": "Fallout 2 CE",
-      "member_count": 14,
+      "member_count": 18,
       "members": [
         "PPSA99742/eboot.bin",
         "PPSA99742/fallout2/control-override.cfg",
+        "PPSA99742/lapy-manifest.json",
+        "PPSA99742/lapy.elf",
         "PPSA99742/licenses/Fallout2-CE.txt",
+        "PPSA99742/licenses/Lapy-MIT.txt",
         "PPSA99742/licenses/NOTICES.md",
         "PPSA99742/licenses/OpenRCT2-PS5.txt",
         "PPSA99742/licenses/SDL2.txt",
         "PPSA99742/licenses/fpattern.txt",
+        "PPSA99742/licenses/lapy-helper-GPL-3.0.txt",
         "PPSA99742/licenses/lodepng.txt",
         "PPSA99742/licenses/ps5-native-tooling.txt",
         "PPSA99742/licenses/stb_vorbis.txt",
