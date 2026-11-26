@@ -32,24 +32,109 @@ grep -Fq 'ps5InitializeStorage(storage.assetRoot.c_str(), storage.stateRoot.c_st
 grep -Fq 'ps5SeedScreenSettings' "$engine/src/game_config.cc"
 grep -Fq 'ps5SeedScreenSettingsOnMigration' "$engine/src/platform/ps5/migrate.cc"
 
-# Fetched native tooling must exist with GPL-3.0-or-later headers and build
-# the byte-identical clean-room libc.prx on the host without external checkouts.
+# Validate deps/pins.json schema with a real JSON parser, then fetch and verify
+# the vendored source trees and build the byte-identical clean-room libc.prx on
+# the host without external checkouts.
+bash "$root/tools/pins.sh" validate >/dev/null
+python3 - "$root/deps/pins.json" <<'PY'
+import json
+import re
+import sys
+
+with open(sys.argv[1], encoding="utf-8") as handle:
+    pins = json.load(handle)
+
+assert pins["schema_version"] == 2, pins["schema_version"]
+assert isinstance(pins["vendored"], list) and len(pins["vendored"]) == 2
+by_name = {entry["name"]: entry for entry in pins["vendored"]}
+assert set(by_name.keys()) == {"ps5-native-app-boilerplate", "PS5-Lapy-JB-Daemon"}
+
+for name, entry in by_name.items():
+    assert isinstance(entry["layout"], list) and entry["layout"], name
+    assert isinstance(entry["license"], str) and entry["license"], name
+    tree = entry["tree"]
+    assert set(tree.keys()) == {"sha256", "file_count"}, name
+    assert re.fullmatch(r"[0-9a-f]{64}", tree["sha256"]), name
+    assert isinstance(tree["file_count"], int) and tree["file_count"] > 0, name
+
+raw_json = open(sys.argv[1], encoding="utf-8").read()
+assert '"spdx_header"' not in raw_json, "unexpected per-file spdx_header field in pins.json"
+
+bp = by_name["ps5-native-app-boilerplate"]
+assert re.fullmatch(r"[0-9a-f]{64}", bp["archive_sha256"])
+assert [(r["from"], r["to"]) for r in bp["layout"]] == [
+    ("tooling/native/", "ps5/native/"),
+    ("tools/", "ps5/native/"),
+    ("runtime/", "ps5/native/runtime/"),
+    ("LICENSE", "ps5/native/LICENSE"),
+]
+expects = {e["name"]: e for e in pins["expect"]}
+assert "lapy.elf" in expects and re.fullmatch(r"[0-9a-f]{64}", expects["lapy.elf"]["sha256"])
+PY
+
 bash "$root/tools/pins.sh" show >/dev/null
 native_cache_args=()
 if [[ -n ${FALLOUT2_PS5_CACHE:-} ]]; then
     native_cache_args=(--cache "$FALLOUT2_PS5_CACHE")
 fi
-bash "$root/tools/pins.sh" fetch --engine "$engine" --native-only "${native_cache_args[@]}"
+bash "$root/tools/pins.sh" fetch --engine "$engine" --vendored-only "${native_cache_args[@]}"
 bash "$root/tools/pins.sh" verify --engine "$engine" --vendored-only
-while IFS=$'\t' read -r rel _sha license spdx; do
-    test -f "$engine/$rel" || { echo "missing $rel" >&2; exit 1; }
-    if [[ $spdx == 1 ]]; then
-        grep -Fq "SPDX-License-Identifier: $license" "$engine/$rel" || {
-            echo "missing SPDX header in $rel" >&2
-            exit 1
-        }
-    fi
-done < <(bash "$root/tools/pins.sh" get vendored.rows)
+test "$(bash "$root/tools/pins.sh" get vendored.ps5-native-app-boilerplate.license)" = "GPL-3.0-or-later"
+test "$(bash "$root/tools/pins.sh" get vendored.PS5-Lapy-JB-Daemon.license)" = "MIT"
+while IFS= read -r vname; do
+    manifest_rel=$(bash "$root/tools/pins.sh" get "vendored.$vname.manifest")
+    expected_tree_sha=$(bash "$root/tools/pins.sh" get "vendored.$vname.tree.sha256")
+    expected_file_count=$(bash "$root/tools/pins.sh" get "vendored.$vname.tree.file_count")
+    python3 - "$engine" "$manifest_rel" "$expected_tree_sha" "$expected_file_count" <<'PY'
+import hashlib
+import pathlib
+import re
+import sys
+
+engine = pathlib.Path(sys.argv[1])
+manifest_path = engine / sys.argv[2]
+expected_sha = sys.argv[3]
+expected_count = int(sys.argv[4])
+
+assert manifest_path.is_file(), f"missing manifest: {manifest_path}"
+raw = manifest_path.read_bytes()
+assert hashlib.sha256(raw).hexdigest() == expected_sha, f"manifest digest mismatch for {manifest_path}"
+text = raw.decode("utf-8")
+assert text.endswith("\n") and not text.endswith("\n\n"), f"bad manifest trailing newline: {manifest_path}"
+lines = text.splitlines()
+assert len(lines) == expected_count, f"expected {expected_count} lines, got {len(lines)}"
+paths = []
+for line in lines:
+    dest_rel, file_sha = line.split("\t")
+    assert re.fullmatch(r"[0-9a-f]{64}", file_sha), f"bad file sha in {line}"
+    assert (engine / dest_rel).is_file(), f"missing materialized file: {dest_rel}"
+    paths.append(dest_rel)
+assert paths == sorted(paths, key=lambda p: p.encode("utf-8")), "manifest not sorted bytewise"
+PY
+done < <(bash "$root/tools/pins.sh" get vendored.names)
+
+# Negative tree-integrity checks: corruption and unaccounted files must fail loudly and recover cleanly.
+backup_license=$(mktemp)
+cp "$engine/ps5/native/LICENSE" "$backup_license"
+printf 'x' >> "$engine/ps5/native/LICENSE"
+if bash "$root/tools/pins.sh" verify --engine "$engine" --vendored-only >/dev/null 2>&1; then
+    cp "$backup_license" "$engine/ps5/native/LICENSE"
+    rm -f "$backup_license"
+    echo 'corrupted ps5/native/LICENSE unexpectedly passed verify' >&2
+    exit 1
+fi
+cp "$backup_license" "$engine/ps5/native/LICENSE"
+rm -f "$backup_license"
+bash "$root/tools/pins.sh" verify --engine "$engine" --vendored-only >/dev/null
+
+touch "$engine/ps5/native/.unaccounted-test"
+if bash "$root/tools/pins.sh" verify --engine "$engine" --vendored-only >/dev/null 2>&1; then
+    rm -f "$engine/ps5/native/.unaccounted-test"
+    echo 'unaccounted file in ps5/native unexpectedly passed verify' >&2
+    exit 1
+fi
+rm -f "$engine/ps5/native/.unaccounted-test"
+bash "$root/tools/pins.sh" verify --engine "$engine" --vendored-only >/dev/null
 libc_sha256=$(bash "$root/tools/pins.sh" get expect.libc.prx.sha256)
 grep -Fxq "$libc_sha256 *libc.prx" "$engine/ps5/native/runtime/libc.prx.sha256"
 tmp_native=$(mktemp -d)
