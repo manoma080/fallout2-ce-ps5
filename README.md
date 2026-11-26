@@ -141,7 +141,15 @@ If you prefer an offline container build with `ps5-ce-build:fc44-link`, see
 0001 and updated in 0019).
 
 Pinned inputs in [`deps/pins.json`](deps/pins.json) that `tools/pins.sh verify`
-checks before linking:
+checks before linking. `verify` needs the engine checkout, because the pinned
+sources and vendored files only exist after the patch series is applied:
+
+```bash
+bash tools/pins.sh verify --engine ../fallout2-ce
+bash tools/pins.sh show          # human-readable list, no checkout needed
+```
+
+The pins checked:
 
 | Input | Pin | Checked by |
 | --- | --- | --- |
