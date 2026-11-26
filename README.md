@@ -217,7 +217,7 @@ exactly those members.
 
 ## Runtime paths and saves
 
-When a **resident Lapy JB Daemon** is running on the console, the title probes
+When a **resident [Lapy JB Daemon](https://github.com/ArkSama/PS5-Lapy-JB-Daemon)** (MIT, installed and started by you, never bundled) is running on the console, the title probes
 `/data` and requests filesystem elevation once during single-threaded startup
 in `main()` (before SDL or storage initialization). When granted, writable state
 moves to `/data/fallout2/`, and the title rediscovers its app directory (the
