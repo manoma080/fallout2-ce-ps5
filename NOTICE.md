@@ -14,11 +14,43 @@ this repository can make by adding a licence file.
 | This repository's own code — `tools/*.sh`, workflows, documentation | **GPL-3.0** (see [LICENSE](LICENSE)) |
 | Launcher icon [`assets/icon0.png`](assets/icon0.png) (staged as `sce_sys/icon0.png`) | **User-supplied generated artwork** — not covered by the GPL-3.0 grant above and not third-party artwork; see [Launcher icon](#launcher-icon). |
 | Fallout 2 Community Edition engine (`alexbatalov/fallout2-ce@df05015`) | **Sustainable Use License 1.0** — [LICENSE.md at the pin](https://github.com/alexbatalov/fallout2-ce/blob/df05015d97fed0b2c00ae7d3b13d0cd8711490a7/LICENSE.md) |
-| Native PS5 runtime adapted from `lowbit/ps5-openrct2@e2d9a82` | **GPL-3.0** — [LICENSE at the pin](https://github.com/lowbit/ps5-openrct2/blob/e2d9a826846f8c706360df794d5ccc850a1c1ef0/LICENSE) |
+| Native PS5 runtime **copied verbatim** from `lowbit/ps5-openrct2@e2d9a82` (ten files; see [Verbatim copies](#verbatim-copies)) | **GPL-3.0** — [LICENSE at the pin](https://github.com/lowbit/ps5-openrct2/blob/e2d9a826846f8c706360df794d5ccc850a1c1ef0/LICENSE), staged in the package as `licenses/OpenRCT2-PS5.txt` |
 | Native tooling and elevation reference fetched/adapted from [`manoma080/ps5-native-app-boilerplate@44ae1dab`](https://github.com/manoma080/ps5-native-app-boilerplate/tree/44ae1dab529654eac795d2a7c4f5a0425102b8d7) (CRT, `ps5-native-tool` sources, clean-room `libc.prx` generator, `tools/build-lapy-helper.py`, and `examples/sandbox-elevation`) | **GPL-3.0-or-later** — [LICENSE at the pin](https://github.com/manoma080/ps5-native-app-boilerplate/blob/44ae1dab529654eac795d2a7c4f5a0425102b8d7/LICENSE); see [Native tooling provenance](#native-tooling-provenance) |
 | Bundled one-shot helper `lapy.elf` built from [`mpereiraesaa/PS5-Lapy-JB-Daemon@57fcc19b`](https://github.com/mpereiraesaa/PS5-Lapy-JB-Daemon/commit/57fcc19b7f57e46c823d6f2a6c6233ebf3288079) (with `ps5log` and `ps5-payload-dev/sdk` v0.42) | **GPL-3.0** (linked SDK v0.42 `GPL-3.0` + `ps5log` `GPL-3.0-or-later`; Lapy helper source **MIT**, shared protocol header **LGPL-2.1-or-later**) — staged as `licenses/Lapy-MIT.txt` and `licenses/lapy-helper-GPL-3.0.txt` |
 | `ps5-payload-dev/sdk` | **GPL-3.0** — [LICENSE](https://github.com/ps5-payload-dev/sdk/blob/master/LICENSE) |
 | SDL fork, zlib, LodePNG, fpattern, stb_vorbis, SDL2 | zlib / MIT / public-domain-or-MIT — see [CREDITS.md](CREDITS.md) |
+
+## Verbatim copies
+
+Some files are not merely adapted from an upstream project: they are that
+project's file, byte for byte, renamed into this tree. Copied code carries the
+upstream licence as a whole, so this list is part of the licensing statement,
+not a courtesy. Development-side detail (pins, what each file does) is in
+[CREDITS.md](CREDITS.md).
+
+From [`lowbit/ps5-openrct2@e2d9a826`](https://github.com/lowbit/ps5-openrct2/tree/e2d9a826846f8c706360df794d5ccc850a1c1ef0) (GPL-3.0):
+
+| File in this tree | Upstream path | Lines |
+| --- | --- | --- |
+| `ps5/src/runtime/libc.c` | `src/runtime/libc.c` | 482 |
+| `ps5/src/runtime/path.c` | `src/runtime/path.c` | 253 |
+| `ps5/src/runtime/heap.c` | `src/runtime/heap.c` | 149 |
+| `ps5/src/runtime/dirent.c` | `src/runtime/dirent.c` | 170 |
+| `ps5/src/runtime/log.c` | `src/runtime/log.c` | 154 |
+| `ps5/src/runtime/thread.c` | `src/runtime/thread.c` | 28 |
+| `ps5/src/runtime/ps5runtime.h` | `src/runtime/ps5runtime.h` | 24 |
+| `ps5/src/runtime/ps5.ld` | `src/runtime/ps5.ld` | 7 |
+| `ps5/src/runtime/stubs/libSceCommonDialog.txt` | `src/runtime/stubs/libSceCommonDialog.txt` | 1 |
+| `ps5/tools/ps5-c++` | `tools/ps5-c++` | 3 |
+
+Lightly edited copies of the same project, with the differences confined to names
+and paths: `ps5/tools/ps5-link`, `ps5/tools/ps5-cc`, and the SDL patches
+`ps5/patches/sdl/0001`, `0002`, `0003`.
+
+Not copied from that project: `ps5/patches/sdl/0004` (physical pad connection),
+`0005` (native IME disabled), `ps5/tools/rebuild-libc.sh`,
+`ps5/tools/build-native-tools.sh`, and `ps5/tools/build-runtime.sh`, which was
+rewritten for this build.
 
 The GPL-3.0 grant in [LICENSE](LICENSE) covers only the first row. It does not
 cover, and cannot relicense, the engine, the linked PS5 runtime, or any
