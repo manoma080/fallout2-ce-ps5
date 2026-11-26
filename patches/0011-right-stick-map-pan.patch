@@ -1,8 +1,8 @@
 diff --git a/ps5/README.md b/ps5/README.md
-index 5c20cb2..e417d5f 100644
+index ab1baf5..87bf19f 100644
 --- a/ps5/README.md
 +++ b/ps5/README.md
-@@ -39,8 +39,9 @@ Image ID `sha256:6b8bf9d8a282e58200cf80d0e8474ddfb4debf38204054b9c9de57c63315f37
+@@ -34,8 +34,9 @@ Image ID `sha256:6b8bf9d8a282e58200cf80d0e8474ddfb4debf38204054b9c9de57c63315f37
  ### Controller
  
  - Left stick moves the pointer (radial deadzone, edge clamp); hold R3 for slower movement. Cross and Circle are left/right mouse buttons, including holds and drags.

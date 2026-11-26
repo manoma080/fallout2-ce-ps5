@@ -1,10 +1,10 @@
 diff --git a/ps5/build.sh b/ps5/build.sh
-index 046d091..0a4f436 100644
+index 0218b7c..08a390b 100755
 --- a/ps5/build.sh
 +++ b/ps5/build.sh
 @@ -13,6 +13,7 @@ sdl="$sources/SDL-$sdl_pin"
  printf '%s  %s\n' 869cf9d26ae7ff9f73c05762f0a5cc988655d90bd7ce9167c4d4e0d76634dd31 "$sources/SDL.tar.gz" | sha256sum --check --strict
- [[ -f "$sdl/.fallout-patched" ]] || { echo 'Apply the three SDL patches using the host preparation step in ps5/README.md.' >&2; exit 1; }
+ [[ -f "$sdl/.fallout-patched" ]] || { echo 'Apply the SDL patches in ps5/patches/sdl/ using the host preparation step in ps5/README.md.' >&2; exit 1; }
  controller_patch="$ps5/patches/sdl/0004-ps5-expose-physical-pad-connection.patch"
 +keyboard_patch="$ps5/patches/sdl/0005-ps5-disable-native-keyboard-ime.patch"
  (
@@ -19,7 +19,7 @@ index 046d091..0a4f436 100644
 +    fi
  )
  
- bash "$ps5/tools/build-runtime.sh"
+ bash "$ps5/tools/build-native-tools.sh"
 diff --git a/ps5/patches/sdl/0005-ps5-disable-native-keyboard-ime.patch b/ps5/patches/sdl/0005-ps5-disable-native-keyboard-ime.patch
 new file mode 100644
 index 0000000..991bbe0

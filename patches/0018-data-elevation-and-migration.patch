@@ -1,5 +1,5 @@
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index 724b5a7..c1a63b4 100644
+index 589fd91..7289383 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
 @@ -473,6 +473,9 @@ if(PS5)
@@ -13,7 +13,7 @@ index 724b5a7..c1a63b4 100644
      target_sources(${EXECUTABLE_NAME} PRIVATE "src/platform/ps5/control_map.cc")
      target_sources(${EXECUTABLE_NAME} PRIVATE "src/platform/ps5/input_devices.cc")
 diff --git a/ps5/NOTICES.md b/ps5/NOTICES.md
-index 7d98b02..80f213f 100644
+index e7ff1f0..107e71c 100644
 --- a/ps5/NOTICES.md
 +++ b/ps5/NOTICES.md
 @@ -10,3 +10,5 @@
@@ -23,10 +23,15 @@ index 7d98b02..80f213f 100644
 +
 +- `/data` elevation client, storage root rediscovery, and one-time state migration adapted from [BlackBearReloaded/ps5-native-app-boilerplate](https://github.com/BlackBearReloaded/ps5-native-app-boilerplate) / PS5-Lapy-JB-Daemon (`GPL-3.0-or-later`).
 diff --git a/ps5/README.md b/ps5/README.md
-index 6fecbef..5df52d6 100644
+index a9d6266..eb5a537 100644
 --- a/ps5/README.md
 +++ b/ps5/README.md
-@@ -104,7 +104,9 @@ This is a whole-framebuffer scale, not a per-widget UI scale. It is the only kno
+@@ -84,11 +84,13 @@ This is a whole-framebuffer scale, not a per-widget UI scale. It is the only kno
+ 
+ - `bash ps5/test-startup.sh` runs the Linux storage regression with dummy archives and an unrelated working directory. It rejects any call to `chdir` or `getcwd` and checks archive/loose/music resolution, state-only save enumeration, compressed save data, and config replacement/readback. It requires host SDL2 and zlib development files, Python 3 and a C++17 toolchain.
+ - Package checks: real PS5 game target cross-link, valid SELF, extracted ELF comparison (allowing only the standalone SIE note), ZIP CRC and manifest verification. No original game data or CE archives are included.
+-- Supply your own lowercase `master.dat` and `critter.dat` in the title’s `fallout2/` subdirectory (`/data/homebrew/PPSA99742/fallout2/` over FTP). Fallout opens `/app0/fallout2/` inside the title. The same directory is used for relative config and save paths; hardware write access depends on the loader’s mount and must be tested separately. The title ZIP includes `sce_sys/icon0.png` but no game data. No installer, data picker, automatic import, or permission elevation.
++- Supply your own lowercase `master.dat` and `critter.dat` in the title’s `fallout2/` subdirectory (`/data/homebrew/PPSA99742/fallout2/` over FTP). See **Storage and first console run** below for asset root discovery, `/data/fallout2` elevation vs `/download0/fallout2` fallback, and one-time state migration. The title ZIP includes `sce_sys/icon0.png` and the commented `control-override.cfg`, with no game data.
  
  ### Storage and first console run
  

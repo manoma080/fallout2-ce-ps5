@@ -1,5 +1,5 @@
 diff --git a/ps5/control-override.cfg b/ps5/control-override.cfg
-index 2bffdc0..25cce7b 100644
+index 994baa1..b086702 100644
 --- a/ps5/control-override.cfg
 +++ b/ps5/control-override.cfg
 @@ -17,9 +17,10 @@

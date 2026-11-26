@@ -12,10 +12,10 @@ this repository can make by adding a licence file.
 | Part | Licence |
 | --- | --- |
 | This repository's own code — `tools/*.sh`, workflows, documentation | **GPL-3.0** (see [LICENSE](LICENSE)) |
-| Launcher icon `ps5/sce_sys/icon0.png` (patch `0100`) | **User-supplied generated artwork** — not covered by the GPL-3.0 grant above and not third-party artwork; see [Launcher icon](#launcher-icon). |
+| Launcher icon [`assets/icon0.png`](assets/icon0.png) (staged as `sce_sys/icon0.png`) | **User-supplied generated artwork** — not covered by the GPL-3.0 grant above and not third-party artwork; see [Launcher icon](#launcher-icon). |
 | Fallout 2 Community Edition engine (`alexbatalov/fallout2-ce@df05015`) | **Sustainable Use License 1.0** — [LICENSE.md at the pin](https://github.com/alexbatalov/fallout2-ce/blob/df05015d97fed0b2c00ae7d3b13d0cd8711490a7/LICENSE.md) |
 | Native PS5 runtime adapted from `lowbit/ps5-openrct2@e2d9a82` | **GPL-3.0** — [LICENSE at the pin](https://github.com/lowbit/ps5-openrct2/blob/e2d9a826846f8c706360df794d5ccc850a1c1ef0/LICENSE) |
-| Vendored native tooling in `ps5/native/` (CRT, `ps5-native-tool` sources, clean-room `libc.prx` generator) pinned from `mihawk-99/PS5_Vulkan@7f492b4` (originally `blackbearreloaded/ps5-native-app-boilerplate`) | **GPL-3.0-or-later** — [LICENSE at the pin](https://github.com/mihawk-99/PS5_Vulkan/blob/7f492b4c6f67a4e8c8c67a4272cfeef22abea9cc/LICENSE) |
+| Native tooling fetched into `ps5/native/` (CRT, `ps5-native-tool` sources, clean-room `libc.prx` generator) from [`manoma080/ps5-native-app-boilerplate@44ae1dab`](https://github.com/manoma080/ps5-native-app-boilerplate/tree/44ae1dab529654eac795d2a7c4f5a0425102b8d7) | **GPL-3.0-or-later** — [LICENSE at the pin](https://github.com/manoma080/ps5-native-app-boilerplate/blob/44ae1dab529654eac795d2a7c4f5a0425102b8d7/LICENSE); see [Native tooling provenance](#native-tooling-provenance) |
 | `ps5-payload-dev/sdk` | **GPL-3.0** — [LICENSE](https://github.com/ps5-payload-dev/sdk/blob/master/LICENSE) |
 | SDL fork, zlib, LodePNG, fpattern, stb_vorbis, SDL2 | zlib / MIT / public-domain-or-MIT — see [CREDITS.md](CREDITS.md) |
 
@@ -61,8 +61,8 @@ Consequences:
 Any one of these would have to be true first:
 
 1. **A compatible runtime.** Replace the GPL-3.0 pieces the title links — the
-   OpenRCT2-derived native glue, the vendored `ps5/native/` CRT/host-converter/`libc.prx`
-   tooling (from `mihawk-99/PS5_Vulkan@7f492b4` / `ps5-native-app-boilerplate`),
+   OpenRCT2-derived native glue, the fetched `ps5/native/` CRT/host-converter/`libc.prx`
+   tooling (from `manoma080/ps5-native-app-boilerplate@44ae1dab`),
    and any GPL-3.0 components of the payload SDK — with permissively licensed
    equivalents, then re-audit the whole link line. The engine's own SUL terms
    would still apply to the binary, so it would be a non-commercial,
@@ -86,9 +86,15 @@ Any one of these would have to be true first:
 - Staged builds include `licenses/` with the upstream texts; keep that folder
   intact when you poke at a locally built package.
 
+## Native tooling provenance
+
+The native CRT, `ps5-native-tool` host converter, and clean-room `libc.prx` generator fetched into `ps5/native/` were authored as `ps5-native-app-boilerplate` by BlackBearReloaded (with Mihawk-99 co-credited on some files carried downstream, and GPL-3.0 portions translated from SvenGDK's SharpProspero in `sce_module_writer.cpp` and `self_container.cpp`). This port previously carried those 18 files inline via `mihawk-99/PS5_Vulkan@7f492b4c` and now fetches them from the public mirror [`manoma080/ps5-native-app-boilerplate@44ae1dab529654eac795d2a7c4f5a0425102b8d7`](https://github.com/manoma080/ps5-native-app-boilerplate/tree/44ae1dab529654eac795d2a7c4f5a0425102b8d7) (`GPL-3.0-or-later`), verified by both archive and per-file SHA-256 digests in [`deps/pins.json`](deps/pins.json).
+
+Twelve of the 18 files are byte-identical to the copies previously carried from `mihawk-99/PS5_Vulkan@7f492b4c` (`LICENSE`, `elf_object.cpp`, `elf_object.hpp`, `hash.hpp`, `libc_builder.cpp`, `native_app_builder.cpp`, `ps5-pie.ld`, `runtime/api-surface.txt`, `runtime/imports.txt`, `runtime/libc.prx.sha256`, `sce_module_writer.hpp`, `self_container.hpp`). Byte-equality with the deleted upstream copies cannot be proven for the six files that differ (`app-symbols.map`, `app_crt.cpp`, `build-host-tools.sh`, `rebuild-libc.sh`, `sce_module_writer.cpp`, `self_container.cpp`).
+
 ## Launcher icon
 
-`ps5/sce_sys/icon0.png` (added by patch `0100`) is **user-supplied AI-generated
+[`assets/icon0.png`](assets/icon0.png) (staged as `sce_sys/icon0.png`) is **user-supplied AI-generated
 artwork** for this port's launcher tile. It is not third-party artwork: no
 official Fallout image, logo, typeface or recoloured official asset was copied,
 traced or upscaled, and **no retail key art, logos or character art is

@@ -1,5 +1,5 @@
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index 96a9143..724b5a7 100644
+index 4af51de..589fd91 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
 @@ -474,6 +474,7 @@ if(PS5)
@@ -11,20 +11,20 @@ index 96a9143..724b5a7 100644
      target_sources(${EXECUTABLE_NAME} PRIVATE "src/platform/ps5/input_devices_ps5.cc")
      target_sources(${EXECUTABLE_NAME} PRIVATE "src/platform/ps5/text_dialog.cc")
 diff --git a/ps5/README.md b/ps5/README.md
-index 3a44024..6fecbef 100644
+index e6cfccb..a9d6266 100644
 --- a/ps5/README.md
 +++ b/ps5/README.md
-@@ -43,6 +43,7 @@ Image ID `sha256:6b8bf9d8a282e58200cf80d0e8474ddfb4debf38204054b9c9de57c63315f37
+@@ -38,6 +38,7 @@ Image ID `sha256:6b8bf9d8a282e58200cf80d0e8474ddfb4debf38204054b9c9de57c63315f37
  - Right stick pans the local isometric map in eight directions during exploration and the player's combat turn, without moving the pointer. Holding it requests one step per eligible gameplay update; the engine's shared 33 ms scroll cooldown and normal map bounds still apply. Edge scrolling takes priority. Menus, dialogue, world map and automap do not use this control. Let the stick return to center to rearm it after focus loss or pad disconnect.
  - One press per hold: Square = Enter, Triangle = inventory, L1 = character, R1 = Pip-Boy, Options = Escape, D-pad = arrow keys, touchpad click = Space, L2 = Tab (map), R2 = S (Skilldex). Shortcuts have the same meaning as their keys in the current CE screen. No touch-surface gestures or multiplayer pad routing.
  - L2 and R2 are the analog triggers used as buttons: SDL reports each trigger on an axis that rests at the low end, and the pad treats it as pressed once it passes a quarter-travel threshold (`ps5::TriggerThreshold` in `src/platform/ps5/pad.h`). They enter the same edge/dispatch path as the face buttons, so a held trigger opens the automap or the Skilldex once and a release-then-press opens it again. They are ignored wherever the other shortcuts are ignored (shortcut pump off, pad suspended, pad not physically connected) and cannot interfere with Circle-as-Back: in a modal, Circle still sends exactly one Escape. `ps5/test-controller.sh` covers the threshold, one emission per press, no repeat while held, release-then-press re-emission, the disabled path, reconnect baseline and the Circle interaction.
-+- Bindings are data, not code: `control-override.cfg` beside the game data (`/app0/fallout2/control-override.cfg`, optional, 1 KiB) remaps any button without a rebuild. Same shape as the display override - comments, one `[controls]` section, `button = action` - but tolerant by design: an unknown button or action name is logged and skipped, only a malformed file (no section, a line that is not `button = action`, a second section, oversized, unreadable) is ignored whole. Actions: `left_click`, `right_click`, `back_or_right`, `back`, `enter`, `escape`, `inventory`, `character`, `pipboy`, `map`, `skilldex`, `swap_hands`, `combat`, `rest`, `item_action`, `precision`, `space`, `arrow_up/down/left/right`, `none`. Buttons: `cross`, `circle`, `square`, `triangle`, `l1`, `r1`, `l2`, `r2`, `options`, `r3`, `up`, `down`, `left`, `right`, `touch`. The Back/right rule travels with the remap: whichever button carries `back_or_right` is the right click in the world and Back in modals. The touchpad is a single SDL button - its left and right halves are not distinguishable, so `touch` applies to the whole surface. `ps5/test-controller.sh` covers the parser table (defaults, valid override, unknown action, malformed file, size limit, comments, the shipped file) and remaps through the production seam.
++- Bindings are data, not code: `control-override.cfg` beside the game data (`/app0/fallout2/control-override.cfg`, optional, 1 KiB) remaps any button without a rebuild. Plain INI shape - comments, one `[controls]` section, `button = action` - and tolerant by design: an unknown button or action name is logged and skipped, only a malformed file (no section, a line that is not `button = action`, a second section, oversized, unreadable) is ignored whole. Actions: `left_click`, `right_click`, `back_or_right`, `back`, `enter`, `escape`, `inventory`, `character`, `pipboy`, `map`, `skilldex`, `swap_hands`, `combat`, `rest`, `item_action`, `precision`, `space`, `arrow_up/down/left/right`, `none`. Buttons: `cross`, `circle`, `square`, `triangle`, `l1`, `r1`, `l2`, `r2`, `options`, `r3`, `up`, `down`, `left`, `right`, `touch`. The Back/right rule travels with the remap: whichever button carries `back_or_right` is the right click in the world and Back in modals. The touchpad is a single SDL button - its left and right halves are not distinguishable, so `touch` applies to the whole surface. `ps5/test-controller.sh` covers the parser table (defaults, valid override, unknown action, malformed file, size limit, comments, the shipped file) and remaps through the production seam.
  - `bash ps5/test-controller.sh` runs the portable model and CE input seam on Linux with SDL2 development headers and a host C++17 compiler. It uses a virtual SDL game controller, a stand-in for the native physical-connection flag, and test doubles for gameplay state and the map scroll destination. `ps5/build.sh` applies the controller SDL patch automatically if a previously prepared SDL source cache still has only the base patches.
  - On hardware, check main-menu clicks, an inventory drag, held right click, shortcuts in game and menus, all four screen edges, and unplug/reconnect while holding a click or shortcut. Release and press again after reconnect; the held input should not reactivate by itself. Square can test skipping movies.
  
 diff --git a/ps5/control-override.cfg b/ps5/control-override.cfg
 new file mode 100644
-index 0000000..2bffdc0
+index 0000000..994baa1
 --- /dev/null
 +++ b/ps5/control-override.cfg
 @@ -0,0 +1,27 @@
@@ -56,35 +56,39 @@ index 0000000..2bffdc0
 +# l2 = back_or_right
 +# circle = map
 diff --git a/ps5/stage.sh b/ps5/stage.sh
-index 3a5c67e..57248df 100644
+index 9042778..a51b1b4 100755
 --- a/ps5/stage.sh
 +++ b/ps5/stage.sh
-@@ -11,7 +11,7 @@ param="$ps5/sce_sys/param.json"
- icon="$ps5/sce_sys/icon0.png"
- # The launcher artwork is user-supplied generated art, pinned by SHA-256 so a
- # staged title can be proven to carry exactly that file.
--icon_sha256=6a5a5e1ac888a48832051b3158795c1f590bd5be3bc8a8d13c9c541e4b2c27e0
-+icon_sha256=7a6720c5ad6f08a641b9fd996682e438d59b15d73e8e0b7e9a8b9b262956edf4
- python3 - "$icon" "$icon_sha256" <<'PY'
- from pathlib import Path
- import hashlib
-@@ -61,6 +61,8 @@ cp "$native/runtime/libc.prx" "$stage/sce_module/"
+@@ -47,7 +47,7 @@ mkdir -p "$output"
+ work=$(mktemp -d "$output/.stage.XXXXXX")
+ trap 'rm -rf -- "$work"' EXIT
+ stage="$work/$title"
+-mkdir -p "$stage/sce_sys" "$stage/sce_module" "$stage/licenses"
++mkdir -p "$stage/sce_sys" "$stage/sce_module" "$stage/licenses" "$stage/fallout2"
+ libc_sha256=$(awk '{print $1}' "$native/runtime/libc.prx.sha256")
+ printf '%s  %s\n' "$libc_sha256" "$libc_prx" | sha256sum --check --strict
+ "$tool" self --sign --in "$input" --out "$stage/eboot.bin" --magic 0x1D3D154F
+@@ -73,6 +73,8 @@ assert expected == got, 'SELF extraction changed bytes outside the standalone SC
+ PY
+ cp "$libc_prx" "$stage/sce_module/"
  cp "$param" "$stage/sce_sys/"
- # Default display policy: 960x540 logical upscaled 2x on the fixed 1080p panel.
- cp "$ps5/display-override.cfg" "$stage/fallout2/"
 +# Commented default bindings; the port works without it.
 +cp "$ps5/control-override.cfg" "$stage/fallout2/"
- cp "$icon" "$stage/sce_sys/"
+ cp "$icon" "$stage/sce_sys/icon0.png"
  # The staged title must carry the pinned artwork byte-for-byte.
  [[ $(sha256sum "$stage/sce_sys/icon0.png" | cut -d' ' -f1) == "$icon_sha256" ]] \
-@@ -80,7 +82,7 @@ root, title = pathlib.Path(sys.argv[1]), sys.argv[2]
- # Explicit allowlist: no game data, user cfg, saves or build tree. The one
- # shipped cfg is the display override that sits beside the user's game data.
- paths = ['eboot.bin', 'sce_module/libc.prx', 'sce_sys/param.json', 'sce_sys/icon0.png',
--    'fallout2/display-override.cfg']
-+    'fallout2/display-override.cfg', 'fallout2/control-override.cfg']
+@@ -89,8 +91,10 @@ cp "$ps5/NOTICES.md" "$stage/licenses/"
+ python3 - "$work" "$title" <<'PY'
+ import pathlib, sys, zipfile
+ root, title = pathlib.Path(sys.argv[1]), sys.argv[2]
+-# Explicit allowlist: no game data, cfg, saves or build tree.
+-paths = ['eboot.bin', 'sce_module/libc.prx', 'sce_sys/param.json', 'sce_sys/icon0.png']
++# Explicit allowlist: no game data, user cfg, saves or build tree. The one
++# shipped cfg is the commented control override that sits beside the user's game data.
++paths = ['eboot.bin', 'sce_module/libc.prx', 'sce_sys/param.json', 'sce_sys/icon0.png',
++    'fallout2/control-override.cfg']
  paths += ['licenses/' + name for name in (
-     'Fallout2-CE.txt', 'OpenRCT2-PS5.txt', 'PS5_Vulkan.txt', 'SDL2.txt',
+     'Fallout2-CE.txt', 'OpenRCT2-PS5.txt', 'ps5-native-tooling.txt', 'SDL2.txt',
      'zlib.txt', 'fpattern.txt', 'lodepng.txt', 'stb_vorbis.txt', 'NOTICES.md')]
 diff --git a/ps5/test-controller.sh b/ps5/test-controller.sh
 index 3b275a2..1ff215a 100644

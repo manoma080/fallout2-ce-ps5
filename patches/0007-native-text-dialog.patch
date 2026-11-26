@@ -11,7 +11,7 @@ index b36a962..ece98f4 100644
  elseif((NOT ${CMAKE_SYSTEM_NAME} MATCHES "Emscripten"))
      if(FALLOUT_VENDORED)
 diff --git a/ps5/NOTICES.md b/ps5/NOTICES.md
-index 5286403..7d98b02 100644
+index 0978e21..e7ff1f0 100644
 --- a/ps5/NOTICES.md
 +++ b/ps5/NOTICES.md
 @@ -8,3 +8,5 @@
@@ -21,10 +21,10 @@ index 5286403..7d98b02 100644
 +
 +The CE text-dialog adapter uses the PS5 IME ABI described in the pinned SDL fork; it does not enable SDL's PS5 keyboard backend.
 diff --git a/ps5/README.md b/ps5/README.md
-index 5184b5a..03ae0d6 100644
+index bb153d1..87c6fa4 100644
 --- a/ps5/README.md
 +++ b/ps5/README.md
-@@ -39,9 +39,15 @@ Image ID `sha256:6b8bf9d8a282e58200cf80d0e8474ddfb4debf38204054b9c9de57c63315f37
+@@ -34,9 +34,15 @@ Image ID `sha256:6b8bf9d8a282e58200cf80d0e8474ddfb4debf38204054b9c9de57c63315f37
  ### Controller
  
  - Left stick moves the pointer (radial deadzone, edge clamp); hold R3 for slower movement. Cross and Circle are left/right mouse buttons, including holds and drags.
