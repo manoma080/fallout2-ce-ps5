@@ -1,5 +1,5 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "toolchain": {
     "base_image": "ubuntu:24.04",
     "apt_packages": "deps/apt-packages.txt"
@@ -53,47 +53,6 @@
       "license": "zlib"
     },
     {
-      "name": "ps5-native-app-boilerplate",
-      "kind": "tarball",
-      "url": "https://codeload.github.com/manoma080/ps5-native-app-boilerplate/tar.gz/44ae1dab529654eac795d2a7c4f5a0425102b8d7",
-      "pin": "44ae1dab529654eac795d2a7c4f5a0425102b8d7",
-      "sha256": "d3d78f6e64e1a26ab251b766f8a9c821fa8d416d202bdd9881f5c98dcc671d98",
-      "dest": "ps5/native",
-      "archive": "ps5/.deps/src/ps5-native-app-boilerplate.tar.gz",
-      "license": "GPL-3.0-or-later",
-      "layout": {
-        "LICENSE": "ps5/native/LICENSE",
-        "tooling/native/app-symbols.map": "ps5/native/app-symbols.map",
-        "tooling/native/app_crt.cpp": "ps5/native/app_crt.cpp",
-        "tools/build-host-tools.sh": "ps5/native/build-host-tools.sh",
-        "tools/build-lapy-helper.py": "ps5/native/build-lapy-helper.py",
-        "tooling/native/elf_object.cpp": "ps5/native/elf_object.cpp",
-        "tooling/native/elf_object.hpp": "ps5/native/elf_object.hpp",
-        "tooling/native/hash.hpp": "ps5/native/hash.hpp",
-        "tooling/native/libc_builder.cpp": "ps5/native/libc_builder.cpp",
-        "tooling/native/native_app_builder.cpp": "ps5/native/native_app_builder.cpp",
-        "tooling/native/ps5-pie.ld": "ps5/native/ps5-pie.ld",
-        "tools/rebuild-libc.sh": "ps5/native/rebuild-libc.sh",
-        "tooling/native/runtime/api-surface.txt": "ps5/native/runtime/api-surface.txt",
-        "tooling/native/runtime/imports.txt": "ps5/native/runtime/imports.txt",
-        "runtime/libc.prx.sha256": "ps5/native/runtime/libc.prx.sha256",
-        "tooling/native/sce_module_writer.cpp": "ps5/native/sce_module_writer.cpp",
-        "tooling/native/sce_module_writer.hpp": "ps5/native/sce_module_writer.hpp",
-        "tooling/native/self_container.cpp": "ps5/native/self_container.cpp",
-        "tooling/native/self_container.hpp": "ps5/native/self_container.hpp"
-      }
-    },
-    {
-      "name": "PS5-Lapy-JB-Daemon",
-      "kind": "git",
-      "url": "https://github.com/mpereiraesaa/PS5-Lapy-JB-Daemon.git",
-      "ref": "refs/pull/50/head",
-      "pin": "57fcc19b7f57e46c823d6f2a6c6233ebf3288079",
-      "sha256": null,
-      "dest": "ps5/.deps/lapy/PS5-Lapy-JB-Daemon-57fcc19",
-      "license": "MIT"
-    },
-    {
       "name": "ps5log",
       "kind": "file",
       "url": "https://raw.githubusercontent.com/mpereiraesaa/ps5-agc-gears/1ae1f9182abd2770c131b97419034fb85173c2dc/native/ps5log/ps5log.h",
@@ -105,118 +64,85 @@
   ],
   "vendored": [
     {
-      "path": "ps5/native/LICENSE",
-      "sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
+      "name": "ps5-native-app-boilerplate",
+      "kind": "tarball",
+      "url": "https://codeload.github.com/manoma080/ps5-native-app-boilerplate/tar.gz/44ae1dab529654eac795d2a7c4f5a0425102b8d7",
+      "pin": "44ae1dab529654eac795d2a7c4f5a0425102b8d7",
+      "archive": "ps5/.deps/src/ps5-native-app-boilerplate.tar.gz",
+      "archive_sha256": "d3d78f6e64e1a26ab251b766f8a9c821fa8d416d202bdd9881f5c98dcc671d98",
+      "dest": "ps5/native",
+      "manifest": "ps5/.deps/ps5-native-app-boilerplate.manifest",
       "license": "GPL-3.0-or-later",
-      "spdx_header": false
+      "layout": [
+        {
+          "from": "tooling/native/",
+          "to": "ps5/native/",
+          "files": [
+            "app-symbols.map",
+            "app_crt.cpp",
+            "elf_object.cpp",
+            "elf_object.hpp",
+            "hash.hpp",
+            "libc_builder.cpp",
+            "native_app_builder.cpp",
+            "ps5-pie.ld",
+            "runtime/api-surface.txt",
+            "runtime/imports.txt",
+            "sce_module_writer.cpp",
+            "sce_module_writer.hpp",
+            "self_container.cpp",
+            "self_container.hpp"
+          ]
+        },
+        {
+          "from": "tools/",
+          "to": "ps5/native/",
+          "files": [
+            "build-host-tools.sh",
+            "build-lapy-helper.py",
+            "rebuild-libc.sh"
+          ]
+        },
+        {
+          "from": "runtime/",
+          "to": "ps5/native/runtime/",
+          "files": [
+            "libc.prx.sha256"
+          ]
+        },
+        {
+          "from": "LICENSE",
+          "to": "ps5/native/LICENSE"
+        }
+      ],
+      "tree": {
+        "sha256": "40ef2b3ceb4f6a4575e8de72262337422e327f0de28315e6c2752d80b666a9e5",
+        "file_count": 19
+      }
     },
     {
-      "path": "ps5/native/app-symbols.map",
-      "sha256": "f3e1e4694ad55538a0833555213eb6eeee8eb08a1085650bb9ea16c3c49f8d1e",
-      "license": "GPL-3.0-or-later",
-      "spdx_header": true
-    },
-    {
-      "path": "ps5/native/app_crt.cpp",
-      "sha256": "a99fe406e36d8ce82e68e0245898ba064e28a56a9853f746e9cf13d23cc17a00",
-      "license": "GPL-3.0-or-later",
-      "spdx_header": true
-    },
-    {
-      "path": "ps5/native/build-host-tools.sh",
-      "sha256": "c3ea9578eb9e86655ecf81d4b4c2847a2a58630aa6c935289156271295cd3912",
-      "license": "GPL-3.0-or-later",
-      "spdx_header": true
-    },
-    {
-      "path": "ps5/native/build-lapy-helper.py",
-      "sha256": "6633b6bb134592b1bb001bc39049c69d8c8572d0ee9f0b221826c463fbb3f60a",
-      "license": "GPL-3.0-or-later",
-      "spdx_header": true
-    },
-    {
-      "path": "ps5/native/elf_object.cpp",
-      "sha256": "2fc0f25fb67e1dd1b1a7c91e78e7ae191a1d08f95b9ac4047c6a252606077ae9",
-      "license": "GPL-3.0-or-later",
-      "spdx_header": true
-    },
-    {
-      "path": "ps5/native/elf_object.hpp",
-      "sha256": "fc12dd8f98cfb282cad5b0a541338e49b8ccbb87006a89cc5fff05ea4fe3aacb",
-      "license": "GPL-3.0-or-later",
-      "spdx_header": true
-    },
-    {
-      "path": "ps5/native/hash.hpp",
-      "sha256": "f76621a0d649f0920debbe813cc562498aa478d5c503de73b66e7cf4db9d4e5d",
-      "license": "GPL-3.0-or-later",
-      "spdx_header": true
-    },
-    {
-      "path": "ps5/native/libc_builder.cpp",
-      "sha256": "fb9e4eb66ef6c1d9e9bcfd059a3a3aaf86156fe065838303a0c3fbd789786a1a",
-      "license": "GPL-3.0-or-later",
-      "spdx_header": true
-    },
-    {
-      "path": "ps5/native/native_app_builder.cpp",
-      "sha256": "b975e8ad177f0f1e039f70ef4e055bf71040cb26a6469307af392be1693acb18",
-      "license": "GPL-3.0-or-later",
-      "spdx_header": true
-    },
-    {
-      "path": "ps5/native/ps5-pie.ld",
-      "sha256": "fbc52518761b58b703a2225c847c5f44a81523cd0e751755adf890ae0f0dd74c",
-      "license": "GPL-3.0-or-later",
-      "spdx_header": true
-    },
-    {
-      "path": "ps5/native/rebuild-libc.sh",
-      "sha256": "b86daf0d293467e798b7c2669a4e681f1db27706cdd314a7f7a14a9ca7555761",
-      "license": "GPL-3.0-or-later",
-      "spdx_header": true
-    },
-    {
-      "path": "ps5/native/runtime/api-surface.txt",
-      "sha256": "d9a81aec01f077817c35f3225f8325126bd63fd077a57734454a1868f6b25052",
-      "license": "GPL-3.0-or-later",
-      "spdx_header": true
-    },
-    {
-      "path": "ps5/native/runtime/imports.txt",
-      "sha256": "ef8f04e17c355495ee8120ef28b1648f7d4380eb5b9baeb7ab50034ffacfe8ea",
-      "license": "GPL-3.0-or-later",
-      "spdx_header": true
-    },
-    {
-      "path": "ps5/native/runtime/libc.prx.sha256",
-      "sha256": "087f9423317dd831939ab74e0e0168c91f2685d44bf616d8df72e298beeff17e",
-      "license": "GPL-3.0-or-later",
-      "spdx_header": false
-    },
-    {
-      "path": "ps5/native/sce_module_writer.cpp",
-      "sha256": "c919d29ef08dc4a93f57ce32d44b386c94f91d7d24533829a7f27295a0a75c8e",
-      "license": "GPL-3.0-or-later",
-      "spdx_header": true
-    },
-    {
-      "path": "ps5/native/sce_module_writer.hpp",
-      "sha256": "b80586c50b72b7ff4160c0944903390299f723ad7629b4ccb162275d1023761d",
-      "license": "GPL-3.0-or-later",
-      "spdx_header": true
-    },
-    {
-      "path": "ps5/native/self_container.cpp",
-      "sha256": "3c028f6523b4c169e8b909cb2722187f13eea1487a5848c1d191693a854bb695",
-      "license": "GPL-3.0-or-later",
-      "spdx_header": true
-    },
-    {
-      "path": "ps5/native/self_container.hpp",
-      "sha256": "c06a754fb6897b816154a598cdc7413dcbb2260baed54e00d8e854bbed9b7100",
-      "license": "GPL-3.0-or-later",
-      "spdx_header": true
+      "name": "PS5-Lapy-JB-Daemon",
+      "kind": "git",
+      "url": "https://github.com/mpereiraesaa/PS5-Lapy-JB-Daemon.git",
+      "ref": "refs/pull/50/head",
+      "pin": "57fcc19b7f57e46c823d6f2a6c6233ebf3288079",
+      "dest": "ps5/.deps/lapy/PS5-Lapy-JB-Daemon-57fcc19",
+      "manifest": "ps5/.deps/PS5-Lapy-JB-Daemon.manifest",
+      "license": "MIT",
+      "layout": [
+        {
+          "from": "",
+          "to": "ps5/.deps/lapy/PS5-Lapy-JB-Daemon-57fcc19/"
+        }
+      ],
+      "ignore": [
+        ".git/",
+        "build/"
+      ],
+      "tree": {
+        "sha256": "6985419081ad0b6d3504c7b6946abc22c857c0cc39f97f1a7f40e67821ad28f2",
+        "file_count": 158
+      }
     }
   ],
   "expect": [

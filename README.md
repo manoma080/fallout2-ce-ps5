@@ -112,8 +112,9 @@ part of the build, and `tools/pins.sh fetch` downloads the minimal non-Vulkan
 native tooling (`app_crt.cpp`, `ps5-native-tool`, and the `libc.prx` generator)
 from [`manoma080/ps5-native-app-boilerplate`](https://github.com/manoma080/ps5-native-app-boilerplate)
 at `44ae1dab529654eac795d2a7c4f5a0425102b8d7` under `GPL-3.0-or-later` (see
-[NOTICE.md](NOTICE.md) for provenance), verifying each file by SHA-256 before
-`ps5/build.sh` compiles it from source.
+[NOTICE.md](NOTICE.md) for provenance), writes its manifest to
+`ps5/.deps/ps5-native-app-boilerplate.manifest`, and verifies the materialised
+tree digest and file count before `ps5/build.sh` compiles it from source.
 
 The recommended way to reproduce the exact CI build locally is via the root
 `Dockerfile` and `tools/build-local.sh`, which builds/reuses a tagged Ubuntu
@@ -160,12 +161,37 @@ The pins checked:
 | payload SDK | `611893fc25ef3e138f5bc2c90d829d8b58174cd2` | `pins.sh`, `setup-sdk.sh`, `ps5/build.sh` |
 | SDL fork | `ee4c47dc0d617b3bc8f35108f9956baf228a1322` | `pins.sh` (tarball SHA-256 `869cf9d2…34dd31`) |
 | zlib | `v1.3.1` (`51b7f2ab…f9daf`) | `pins.sh`, `ps5/build.sh` |
-| native tooling | `manoma080/ps5-native-app-boilerplate@44ae1dab529654eac795d2a7c4f5a0425102b8d7` (archive `d3d78f6e…671d98`, 19 per-file SHA-256s in `ps5/native/`) | `pins.sh fetch`, `pins.sh verify`, compiled/run by `ps5/build.sh` |
-| helper source | `mpereiraesaa/PS5-Lapy-JB-Daemon@57fcc19b7f57e46c823d6f2a6c6233ebf3288079` (`refs/pull/50/head`) + `ps5log` (`394af67d…8900c6`) | `pins.sh fetch`, `pins.sh verify`, compiled by `build-lapy-helper.py` |
+| native tooling | `manoma080/ps5-native-app-boilerplate@44ae1dab529654eac795d2a7c4f5a0425102b8d7` (tree SHA-256 `40ef2b3c…66a9e5`, 19 files in `ps5/native/`; archive anchor `d3d78f6e…671d98`) | `pins.sh fetch`, `pins.sh verify`, compiled/run by `ps5/build.sh` |
+| helper source | `mpereiraesaa/PS5-Lapy-JB-Daemon@57fcc19b7f57e46c823d6f2a6c6233ebf3288079` (`refs/pull/50/head`, tree SHA-256 `69854190…1ad28f2`, 158 files) + `ps5log` (`394af67d…8900c6`) | `pins.sh fetch`, `pins.sh verify`, compiled by `build-lapy-helper.py` |
 | `lapy.elf` | Built from source at `/tmp/fallout2-ce-build`, `PPSA99742` one-shot helper (SHA-256 `700c56d3066ef57d894f8a983a52e9d5897a64fb71d80f3a5b5868b5c2699baf`) | `build-lapy-helper.py`, `ps5/stage.sh`, `pins.sh verify-expect` |
 | launcher icon | `assets/icon0.png` (SHA-256 `b6efca64…13d555`) | `ps5/stage.sh`, `test-core.sh`, `pins.sh verify-expect` |
 | `libc.prx` | SHA-256 `e6ff45d16adf687855cc3b33b0c8a4132b6504360b221e0a34c7e99fb3ba0036` | `ps5/tools/rebuild-libc.sh`, `ps5/stage.sh`, `pins.sh verify-expect` |
 | CI runner | GitHub-hosted `ubuntu-24.04` running `Dockerfile` | `.github/workflows/build-title.yml` |
+
+#### Tree digest definition
+
+Each fetched tree under `vendored[]` in [`deps/pins.json`](deps/pins.json) is pinned by `tree.sha256` and `tree.file_count`:
+
+1. Walk every regular file under `dest` (skipping prefixes listed in `ignore`, such as `.git/` and `build/` for git checkouts; symlinks and non-regular files are rejected, and any file not accounted for by `layout` fails verification).
+2. Format one UTF-8 line per file: `<dest-path>\t<file-sha256>\n`, where `<dest-path>` is the POSIX path relative to the engine checkout root and `<file-sha256>` is lowercase 64-hex SHA-256 (ASCII tab separator, LF terminator, no timestamps, no trailing blank line).
+3. Sort lines bytewise by `<dest-path>` (`LC_ALL=C` / UTF-8 byte order) and hash the resulting UTF-8 byte stream with SHA-256.
+
+`tools/pins.sh fetch` writes the manifest to `ps5/.deps/ps5-native-app-boilerplate.manifest` and `ps5/.deps/PS5-Lapy-JB-Daemon.manifest` so differences can be inspected directly. Recompute either digest independently from the engine checkout root with:
+
+```bash
+# ps5-native-app-boilerplate (19 files)
+find ps5/native -type f | LC_ALL=C sort | while IFS= read -r p; do
+  printf '%s\t%s\n' "$p" "$(sha256sum "$p" | awk '{print $1}')"
+done | sha256sum
+
+# PS5-Lapy-JB-Daemon (158 files)
+find ps5/.deps/lapy/PS5-Lapy-JB-Daemon-57fcc19 \( -name .git -o -name build \) -prune -o -type f -print \
+  | LC_ALL=C sort | while IFS= read -r p; do
+  printf '%s\t%s\n' "$p" "$(sha256sum "$p" | awk '{print $1}')"
+done | sha256sum
+```
+
+GitHub `codeload` tarballs (`archive_sha256`) are kept as the download anchor, but `codeload` archives are not guaranteed byte-stable over time. The **tree digest (`tree.sha256`) is the authoritative identity**: an archive SHA-256 mismatch on a re-download warrants checking the extracted tree digest before assuming tampering.
 
 `ps5/stage.sh OUTDIR` writes `OUTDIR/PPSA99742/…`, packs
 `OUTDIR/PPSA99742.zip`, validates the SELF, re-extracts it and compares every
@@ -191,9 +217,10 @@ bash tools/test-core.sh /path/to/another-pristine-engine-checkout
 `tools/test-core.sh` applies the whole series twice (once to prove a dirty tree
 is rejected), checks `test-startup.sh`, runs `test-storage`,
 `test-data-elevation`, `test-controller`, `test-text-dialog`,
-`test-external-input`, `test-screen-seed` and `test-display-scale`, fetches the
-pinned `ps5/native/` tooling from the mirror (`--native-only`), builds the
-host tools via `ps5/tools/rebuild-libc.sh` and verifies `libc.prx` reproduces
+`test-external-input`, `test-screen-seed` and `test-display-scale`, validates the
+`deps/pins.json` schema and fetches the pinned `vendored[]` trees
+(`--vendored-only`), checks their manifests, tree digests, and negative
+corruption/unaccounted-file cases, builds the host tools via `ps5/tools/rebuild-libc.sh` and verifies `libc.prx` reproduces
 its pinned SHA-256, checks the app identity, checks [`assets/icon0.png`](assets/icon0.png)
 bytes and its pinned SHA-256 (plus absence of any embedded icon in `patches/`),
 verifies `ps5/stage.sh` pins the 18-member allowlist (and `lapy.elf` build/staging), and checks the shipped
