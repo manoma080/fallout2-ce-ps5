@@ -4,12 +4,17 @@ Every upstream project this port depends on or was designed against, with the
 revision used and its licence. Pins are the ones the build verifies; do not
 substitute moving branches.
 
+This file is a development registry and is **not shipped** in the title package.
+Licensing terms, redistribution restrictions and the notices that travel with a
+built package live in [NOTICE.md](NOTICE.md); where the two overlap, NOTICE.md
+governs.
+
 ## Runtime and engine
 
 | Project | Pin | Licence | What was used |
 | --- | --- | --- | --- |
 | [alexbatalov/fallout2-ce](https://github.com/alexbatalov/fallout2-ce) | [`df05015d97fed0b2c00ae7d3b13d0cd8711490a7`](https://github.com/alexbatalov/fallout2-ce/commit/df05015d97fed0b2c00ae7d3b13d0cd8711490a7) | Sustainable Use License 1.0 ([text](https://github.com/alexbatalov/fallout2-ce/blob/df05015d97fed0b2c00ae7d3b13d0cd8711490a7/LICENSE.md)) | The engine. Unmodified files are used as-is; `patches/` is the modification. |
-| [lowbit/ps5-openrct2](https://github.com/lowbit/ps5-openrct2) | [`e2d9a826846f8c706360df794d5ccc850a1c1ef0`](https://github.com/lowbit/ps5-openrct2/commit/e2d9a826846f8c706360df794d5ccc850a1c1ef0) | GPL-3.0 ([text](https://github.com/lowbit/ps5-openrct2/blob/e2d9a826846f8c706360df794d5ccc850a1c1ef0/LICENSE)) | Native title glue (startup, storage, runtime shims, packaging approach) and the documented PS5 facts about software presentation. Adapted, not copied wholesale; the staged build ships the GPL text as `licenses/OpenRCT2-PS5.txt`. |
+| [lowbit/ps5-openrct2](https://github.com/lowbit/ps5-openrct2) | [`e2d9a826846f8c706360df794d5ccc850a1c1ef0`](https://github.com/lowbit/ps5-openrct2/commit/e2d9a826846f8c706360df794d5ccc850a1c1ef0) | GPL-3.0 ([text](https://github.com/lowbit/ps5-openrct2/blob/e2d9a826846f8c706360df794d5ccc850a1c1ef0/LICENSE)) | Native title glue. **Ten files are copied verbatim** — `src/runtime/{libc.c,path.c,heap.c,dirent.c,log.c,thread.c}`, `ps5runtime.h`, `ps5.ld`, `stubs/libSceCommonDialog.txt`, and `tools/ps5-c++` — and `tools/ps5-link`, `tools/ps5-cc` and the three SDL patches are lightly edited copies; the packaging approach and the documented PS5 facts about software presentation were read as reference. The staged build ships the GPL text as `licenses/OpenRCT2-PS5.txt`. |
 | [ArkSama/PS5-Lapy-JB-Daemon](https://github.com/ArkSama/PS5-Lapy-JB-Daemon) | v1.2 | MIT ([text](https://github.com/ArkSama/PS5-Lapy-JB-Daemon/blob/main/LICENSE)) | Original Lapy project and the resident `/data` elevation contract (`elevate_proc` / `lapy_owned_result`) this port's client tries first. **No resident `lapy_jb_daemon.elf` is bundled**; the user runs it themselves. |
 | [mpereiraesaa/PS5-Lapy-JB-Daemon](https://github.com/mpereiraesaa/PS5-Lapy-JB-Daemon) | [`57fcc19b7f57e46c823d6f2a6c6233ebf3288079`](https://github.com/mpereiraesaa/PS5-Lapy-JB-Daemon/commit/57fcc19b7f57e46c823d6f2a6c6233ebf3288079) (`refs/pull/50/head`) | MIT (source), LGPL-2.1-or-later (`lapy_elevation_protocol.h`) | Exact-title (`PPSA99742`) one-shot `owned-helper` (`lapy.elf`) built from source during packaging for the route-3 fallback push when no resident daemon is active. Staged with `licenses/Lapy-MIT.txt` and `licenses/lapy-helper-GPL-3.0.txt`. |
 | [mpereiraesaa/ps5-agc-gears](https://github.com/mpereiraesaa/ps5-agc-gears/tree/1ae1f9182abd2770c131b97419034fb85173c2dc/native/ps5log) (`ps5log.h`) | `1ae1f9182abd2770c131b97419034fb85173c2dc` | GPL-3.0-or-later | Pinned single-header logger input required when building `lapy.elf` via `build-lapy-helper.py`. |
