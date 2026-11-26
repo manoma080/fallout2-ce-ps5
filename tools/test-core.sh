@@ -66,8 +66,16 @@ assert [(r["from"], r["to"]) for r in bp["layout"]] == [
     ("tooling/native/", "ps5/native/"),
     ("tools/", "ps5/native/"),
     ("runtime/", "ps5/native/runtime/"),
-    ("LICENSE", "ps5/native/LICENSE"),
+    ("", "ps5/native/"),
 ]
+for name, entry in by_name.items():
+    for rule in entry["layout"]:
+        marked = ("files" in rule) + ("subtree" in rule)
+        assert marked == 1, (name, "rule must declare exactly one of files/subtree", rule)
+        if "files" in rule:
+            assert rule["files"], (name, "empty files list", rule)
+            assert rule["from"] == "" or rule["from"].endswith("/"), (name, rule)
+            assert rule["to"].endswith("/"), (name, rule)
 expects = {e["name"]: e for e in pins["expect"]}
 assert "lapy.elf" in expects and re.fullmatch(r"[0-9a-f]{64}", expects["lapy.elf"]["sha256"])
 PY
