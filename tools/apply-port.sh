@@ -35,7 +35,6 @@ patches=(
     0020-seed-screen-settings.patch
     0021-reproducible-zip.patch
     0022-seed-screen-on-migration.patch
-    0023-bundled-lapy-helper.patch
 )
 for name in "${patches[@]}"; do
     patch="$root/patches/$name"

@@ -761,47 +761,6 @@ def cmd_fetch(
     zlib_mirror = (cache / "git" / "zlib.git") if cache else None
     fetch_git_commit(zlib["url"], zlib["pin"], zlib_dest, zlib_mirror)
 
-    # 5. One-shot lapy.elf helper SDK + ps5log inputs (populated for offline build-lapy-helper.py)
-    lapy_sdk_dest = engine / "ps5" / ".deps" / "lapy" / "ps5-payload-sdk-v0.42"
-    lapy_sdk_stamp = lapy_sdk_dest / ".archive-sha256"
-    if not (
-        (lapy_sdk_dest / "bin" / "prospero-clang").is_file()
-        and lapy_sdk_stamp.is_file()
-        and lapy_sdk_stamp.read_text(encoding="utf-8").strip() == sdk_base["sha256"]
-    ):
-        if lapy_sdk_dest.exists():
-            shutil.rmtree(lapy_sdk_dest)
-        lapy_sdk_dest.parent.mkdir(parents=True, exist_ok=True)
-        staging = pathlib.Path(tempfile.mkdtemp(prefix="lapy-sdk-", dir=lapy_sdk_dest.parent))
-        try:
-            with zipfile.ZipFile(sdk_base_dest, "r") as zf:
-                for member in zf.infolist():
-                    parts = pathlib.Path(member.filename).parts
-                    if not parts or parts[0] != "ps5-payload-sdk" or ".." in parts:
-                        fail(f"unexpected SDK archive path: {member.filename}")
-                    rel = parts[1:]
-                    if not rel:
-                        continue
-                    target = staging.joinpath(*rel)
-                    if member.is_dir():
-                        target.mkdir(parents=True, exist_ok=True)
-                        continue
-                    target.parent.mkdir(parents=True, exist_ok=True)
-                    with zf.open(member) as inp, target.open("wb") as out:
-                        shutil.copyfileobj(inp, out)
-                    mode = member.external_attr >> 16
-                    if mode:
-                        target.chmod(mode)
-            (staging / ".archive-sha256").write_text(sdk_base["sha256"] + "\n", encoding="utf-8")
-            staging.replace(lapy_sdk_dest)
-        finally:
-            if staging.exists():
-                shutil.rmtree(staging)
-
-    ps5log = sources["ps5log"]
-    ps5log_dest = engine / ps5log["dest"]
-    ps5log_cache = (cache / "downloads" / f"ps5log-{ps5log['pin'][:8]}.h") if cache else None
-    download_verified(ps5log["url"], ps5log_dest, ps5log["sha256"], ps5log_cache)
     return 0
 
 
@@ -893,21 +852,6 @@ def cmd_verify(
         zlib_dest = engine / zlib["dest"]
         check("source:zlib", zlib_dest, zlib["pin"], git_rev(zlib_dest))
 
-        lapy_sdk_dest = engine / "ps5" / ".deps" / "lapy" / "ps5-payload-sdk-v0.42"
-        lapy_sdk_stamp = lapy_sdk_dest / ".archive-sha256"
-        actual_lapy_sdk = lapy_sdk_stamp.read_text(encoding="utf-8").strip() if lapy_sdk_stamp.is_file() else None
-        check("source:lapy-sdk", lapy_sdk_stamp, sdk_base["sha256"], actual_lapy_sdk)
-        if not (lapy_sdk_dest / "bin" / "prospero-clang").is_file():
-            errors.append(f"FAIL: source:lapy-sdk ({lapy_sdk_dest / 'bin' / 'prospero-clang'}): missing")
-
-        ps5log = sources["ps5log"]
-        ps5log_dest = engine / ps5log["dest"]
-        check(
-            "source:ps5log",
-            ps5log_dest,
-            ps5log["sha256"],
-            sha256_file(ps5log_dest) if ps5log_dest.is_file() else None,
-        )
 
     if errors:
         for err in errors:
@@ -926,7 +870,6 @@ def cmd_verify_expect(pins: dict, root: pathlib.Path, dist: pathlib.Path, engine
     tzip = expects["title_zip"]
     libc_exp = expects["libc.prx"]
     icon_exp = expects["icon0.png"]
-    lapy_exp = expects["lapy.elf"]
 
     title_id = tzip["title_id"]
     zip_path = dist / f"{title_id}.zip"
@@ -991,31 +934,6 @@ def cmd_verify_expect(pins: dict, root: pathlib.Path, dist: pathlib.Path, engine
         if icon_bytes[24] != png["bit_depth"] or icon_bytes[25] != png["color_type"]:
             fail(f"expect:icon0.png format: expected {(png['bit_depth'], png['color_type'])}, got {(icon_bytes[24], icon_bytes[25])}")
 
-        lapy_bytes = zf.read(lapy_exp["zip_member"])
-        if lapy_bytes[:6] != b"\x7fELF\x02\x01":
-            fail(f"expect:lapy.elf ({lapy_exp['zip_member']}): not little-endian ELF64")
-        lapy_sha = hashlib.sha256(lapy_bytes).hexdigest()
-        if lapy_sha != lapy_exp["sha256"]:
-            fail(f"expect:lapy.elf ({lapy_exp['zip_member']}): expected {lapy_exp['sha256']}, got {lapy_sha}")
-        if len(lapy_bytes) != lapy_exp["size"]:
-            fail(f"expect:lapy.elf size ({lapy_exp['zip_member']}): expected {lapy_exp['size']}, got {len(lapy_bytes)}")
-
-        lapy_manifest = json.loads(zf.read(lapy_exp["manifest_member"]))
-        expected_manifest = {
-            "schema": "lapy-owned-build/1",
-            "target_title": title_id,
-            "mode": "elf-helper",
-            "max_requests": 1,
-            "service": False,
-            "require_client_result": False,
-            "console_validated": False,
-            "features": ["root_layout_probe_retry"],
-            "protocol_sha256": lapy_exp["protocol_sha256"],
-            "elf_sha256": lapy_sha,
-        }
-        for key, value in expected_manifest.items():
-            if lapy_manifest.get(key) != value:
-                fail(f"expect:lapy-manifest.{key}: expected {value!r}, got {lapy_manifest.get(key)!r}")
 
     print(f"expect verified: {zip_path.name} sha256={actual_zip_sha} members={len(names)}")
     return 0

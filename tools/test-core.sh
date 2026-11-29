@@ -45,9 +45,9 @@ with open(sys.argv[1], encoding="utf-8") as handle:
     pins = json.load(handle)
 
 assert pins["schema_version"] == 2, pins["schema_version"]
-assert isinstance(pins["vendored"], list) and len(pins["vendored"]) == 2
+assert isinstance(pins["vendored"], list) and len(pins["vendored"]) == 1
 by_name = {entry["name"]: entry for entry in pins["vendored"]}
-assert set(by_name.keys()) == {"ps5-native-app-boilerplate", "PS5-Lapy-JB-Daemon"}
+assert set(by_name.keys()) == {"ps5-native-app-boilerplate"}
 
 for name, entry in by_name.items():
     assert isinstance(entry["layout"], list) and entry["layout"], name
@@ -77,7 +77,6 @@ for name, entry in by_name.items():
             assert rule["from"] == "" or rule["from"].endswith("/"), (name, rule)
             assert rule["to"].endswith("/"), (name, rule)
 expects = {e["name"]: e for e in pins["expect"]}
-assert "lapy.elf" in expects and re.fullmatch(r"[0-9a-f]{64}", expects["lapy.elf"]["sha256"])
 PY
 
 bash "$root/tools/pins.sh" show >/dev/null
@@ -88,7 +87,6 @@ fi
 bash "$root/tools/pins.sh" fetch --engine "$engine" --vendored-only "${native_cache_args[@]}"
 bash "$root/tools/pins.sh" verify --engine "$engine" --vendored-only
 test "$(bash "$root/tools/pins.sh" get vendored.ps5-native-app-boilerplate.license)" = "GPL-3.0-or-later"
-test "$(bash "$root/tools/pins.sh" get vendored.PS5-Lapy-JB-Daemon.license)" = "MIT"
 while IFS= read -r vname; do
     manifest_rel=$(bash "$root/tools/pins.sh" get "vendored.$vname.manifest")
     expected_tree_sha=$(bash "$root/tools/pins.sh" get "vendored.$vname.tree.sha256")
@@ -198,8 +196,9 @@ grep -Fq "icon_sha256=$icon_sha256" "$engine/ps5/stage.sh"
 grep -Fq 'sha256sum "$stage/sce_sys/icon0.png"' "$engine/ps5/stage.sh"
 
 # The display override file and reader are retired; display settings live in
-# fallout2.cfg ([screen] seeded on startup), and the bundled lapy.elf helper +
-# manifest/licences bring the staged ZIP to 18 members.
+# fallout2.cfg ([screen] seeded on startup). The self-pushed elevation helper is
+# gone too: /data comes from ShadowMountPlus or a resident daemon, so the staged
+# ZIP is back to 14 members.
 for retired in ps5/display-override.cfg src/platform/ps5/display_override.cc \
                src/platform/ps5/display_override.h ps5/test-display-override.sh \
                ps5/tests/display_override_test.cc; do
@@ -211,13 +210,16 @@ if grep -rnq --exclude-dir=.git 'display-override' "$engine"; then
 fi
 expected_member_count=$(bash "$root/tools/pins.sh" get expect.title_zip.member_count)
 grep -Fq "assert len(paths) == $expected_member_count" "$engine/ps5/stage.sh"
-grep -Fq 'build-lapy-helper.py' "$engine/ps5/build.sh"
-for staged_lapy in lapy.elf lapy-manifest.json Lapy-MIT.txt lapy-helper-GPL-3.0.txt; do
-    grep -Fq "$staged_lapy" "$engine/ps5/stage.sh" || {
-        echo "missing $staged_lapy staging in ps5/stage.sh" >&2
+for retired_helper in lapy.elf lapy-manifest.json Lapy-MIT.txt lapy-helper-GPL-3.0.txt; do
+    if grep -Fq "$retired_helper" "$engine/ps5/stage.sh"; then
+        echo "retired $retired_helper still staged in ps5/stage.sh" >&2
         exit 1
-    }
+    fi
 done
+if grep -Fq 'build-lapy-helper.py' "$engine/ps5/build.sh"; then
+    echo 'retired lapy helper build still referenced in ps5/build.sh' >&2
+    exit 1
+fi
 if grep -Fq 'display-override.cfg' "$engine/ps5/stage.sh"; then
     echo 'stale display-override.cfg in ps5/stage.sh' >&2
     exit 1

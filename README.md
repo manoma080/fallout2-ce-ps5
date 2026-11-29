@@ -52,7 +52,7 @@ hardware. Expect to be the first person to boot it.
 | --- | --- |
 | Console | PS5 that can run homebrew titles through a payload/loader. No exploit is included or described here. |
 | Payload SDK | `ps5-payload-dev/sdk` at `611893fc25ef3e138f5bc2c90d829d8b58174cd2` (v0.42-derived), supplied as a prepared `ps5-payload-sdk` directory. The stock v0.50 SDK is **not** a supported substitute. |
-| Native tooling | Minimal native CRT, host converter (`ps5-native-tool` sources), clean-room `libc.prx` generator, and `build-lapy-helper.py` fetched into `ps5/native/` by `tools/pins.sh fetch` from [`manoma080/ps5-native-app-boilerplate@44ae1dab`](https://github.com/manoma080/ps5-native-app-boilerplate/tree/44ae1dab529654eac795d2a7c4f5a0425102b8d7) (`GPL-3.0-or-later`; see [NOTICE.md](NOTICE.md) for provenance). |
+| Native tooling | Minimal native CRT, host converter (`ps5-native-tool` sources), clean-room `libc.prx` generator fetched into `ps5/native/` by `tools/pins.sh fetch` from [`manoma080/ps5-native-app-boilerplate@44ae1dab`](https://github.com/manoma080/ps5-native-app-boilerplate/tree/44ae1dab529654eac795d2a7c4f5a0425102b8d7) (`GPL-3.0-or-later`; see [NOTICE.md](NOTICE.md) for provenance). |
 | Build host | Linux x86-64 (Ubuntu 24.04 with Clang/LLVM 18, `lld-18`, `libclang-rt-18-dev`, CMake, Ninja; or an equivalent Linux container such as `ps5-ce-build:fc44-link`). |
 | Host tools | `git`, `curl`, `wget`, `python3` (3.8+), `cmake`, `ninja`, `zip`, `unzip`, `sha256sum`, Clang/LLVM 18, ~10 GB free disk. |
 | Game data | Your own Fallout 2 installation. See the next section. |
@@ -162,8 +162,6 @@ The pins checked:
 | SDL fork | `ee4c47dc0d617b3bc8f35108f9956baf228a1322` | `pins.sh` (tarball SHA-256 `869cf9d2…34dd31`) |
 | zlib | `v1.3.1` (`51b7f2ab…f9daf`) | `pins.sh`, `ps5/build.sh` |
 | native tooling | `manoma080/ps5-native-app-boilerplate@44ae1dab529654eac795d2a7c4f5a0425102b8d7` (tree SHA-256 `40ef2b3c…66a9e5`, 19 files in `ps5/native/`; archive anchor `d3d78f6e…671d98`) | `pins.sh fetch`, `pins.sh verify`, compiled/run by `ps5/build.sh` |
-| helper source | `mpereiraesaa/PS5-Lapy-JB-Daemon@57fcc19b7f57e46c823d6f2a6c6233ebf3288079` (`refs/pull/50/head`, tree SHA-256 `69854190…1ad28f2`, 158 files) + `ps5log` (`394af67d…8900c6`) | `pins.sh fetch`, `pins.sh verify`, compiled by `build-lapy-helper.py` |
-| `lapy.elf` | Built from source at `/tmp/fallout2-ce-build`, `PPSA99742` one-shot helper (SHA-256 `700c56d3066ef57d894f8a983a52e9d5897a64fb71d80f3a5b5868b5c2699baf`) | `build-lapy-helper.py`, `ps5/stage.sh`, `pins.sh verify-expect` |
 | launcher icon | `assets/icon0.png` (SHA-256 `b6efca64…13d555`) | `ps5/stage.sh`, `test-core.sh`, `pins.sh verify-expect` |
 | `libc.prx` | SHA-256 `e6ff45d16adf687855cc3b33b0c8a4132b6504360b221e0a34c7e99fb3ba0036` | `ps5/tools/rebuild-libc.sh`, `ps5/stage.sh`, `pins.sh verify-expect` |
 | CI runner | GitHub-hosted `ubuntu-24.04` running `Dockerfile` | `.github/workflows/build-title.yml` |
@@ -176,17 +174,11 @@ Each fetched tree under `vendored[]` in [`deps/pins.json`](deps/pins.json) is pi
 2. Format one UTF-8 line per file: `<dest-path>\t<file-sha256>\n`, where `<dest-path>` is the POSIX path relative to the engine checkout root and `<file-sha256>` is lowercase 64-hex SHA-256 (ASCII tab separator, LF terminator, no timestamps, no trailing blank line).
 3. Sort lines bytewise by `<dest-path>` (`LC_ALL=C` / UTF-8 byte order) and hash the resulting UTF-8 byte stream with SHA-256.
 
-`tools/pins.sh fetch` writes the manifest to `ps5/.deps/ps5-native-app-boilerplate.manifest` and `ps5/.deps/PS5-Lapy-JB-Daemon.manifest` so differences can be inspected directly. Recompute either digest independently from the engine checkout root with:
+`tools/pins.sh fetch` writes the manifest to `ps5/.deps/ps5-native-app-boilerplate.manifest` so differences can be inspected directly. Recompute the digest independently from the engine checkout root with:
 
 ```bash
 # ps5-native-app-boilerplate (19 files)
 find ps5/native -type f | LC_ALL=C sort | while IFS= read -r p; do
-  printf '%s\t%s\n' "$p" "$(sha256sum "$p" | awk '{print $1}')"
-done | sha256sum
-
-# PS5-Lapy-JB-Daemon (158 files)
-find ps5/.deps/lapy/PS5-Lapy-JB-Daemon-57fcc19 \( -name .git -o -name build \) -prune -o -type f -print \
-  | LC_ALL=C sort | while IFS= read -r p; do
   printf '%s\t%s\n' "$p" "$(sha256sum "$p" | awk '{print $1}')"
 done | sha256sum
 ```
@@ -223,7 +215,7 @@ is rejected), checks `test-startup.sh`, runs `test-storage`,
 corruption/unaccounted-file cases, builds the host tools via `ps5/tools/rebuild-libc.sh` and verifies `libc.prx` reproduces
 its pinned SHA-256, checks the app identity, checks [`assets/icon0.png`](assets/icon0.png)
 bytes and its pinned SHA-256 (plus absence of any embedded icon in `patches/`),
-verifies `ps5/stage.sh` pins the 18-member allowlist (and `lapy.elf` build/staging), and checks the shipped
+verifies `ps5/stage.sh` pins the 14-member allowlist, and checks the shipped
 `control-override.cfg`.
 `ps5/test-keyboard-link.sh` needs the cross-linked PIE, so it runs after
 `ps5/build.sh` in the pinned image.
@@ -239,41 +231,37 @@ verifies `ps5/stage.sh` pins the 18-member allowlist (and `lapy.elf` build/stagi
    naming the missing archive, not a black screen — that is the storage
    preflight working.
 
-The ZIP contains only 18 members: `eboot.bin`, `lapy.elf`, `lapy-manifest.json`,
-`sce_module/libc.prx`, `sce_sys/param.json`, `sce_sys/icon0.png`,
-`fallout2/control-override.cfg`, and `licenses/` (including `Lapy-MIT.txt` and
-`lapy-helper-GPL-3.0.txt`). No game data is ever packaged; `ps5/stage.sh`
-allowlists exactly those members.
+The ZIP contains only 14 members: `eboot.bin`, `sce_module/libc.prx`,
+`sce_sys/param.json`, `sce_sys/icon0.png`, `fallout2/control-override.cfg`, and
+`licenses/`. No game data is ever packaged and no elevation helper is bundled;
+`ps5/stage.sh` allowlists exactly those members.
 
 ## Runtime paths and saves
 
 During single-threaded startup in `main()` (before SDL or storage
-initialization), `ps5::prepareStorage()` tries four `/data` elevation routes in
-strict order and logs one summary line:
+initialization), `ps5::prepareStorage()` tries three `/data` routes in strict
+order and logs one summary line:
 
 1. **`route=existing`** — Probe `/data` (create/write/read/remove a PID-specific
-   probe and verify `/data` can be listed). If `/data` is already accessible
-   (for example, pre-elevated by the environment), no daemon or loader is needed
-   and state uses `/data/fallout2/`.
+   probe and verify `/data` can be listed). This is the normal case on a modern
+   setup: [ShadowMountPlus](https://github.com/drakmor/ShadowMountPlus) 1.7beta4
+   and later mount `/data` into the title's sandbox automatically, so no daemon
+   or loader is needed and state uses `/data/fallout2/`.
 2. **`route=resident`** — Otherwise, publish `/download0/elevate_proc` for a
    separately installed **resident [Lapy JB Daemon](https://github.com/ArkSama/PS5-Lapy-JB-Daemon)**
-   (MIT, started by you, never bundled) and poll up to the bounded window. This
-   route is preferred over the helper because it needs no loader push. If the
-   resident daemon claims `/download0/elevate_proc`, the helper is never pushed
-   for that launch.
-3. **`route=helper`** — Otherwise, cancel `/download0/elevate_proc`, connect
-   with bounded timeouts to a homebrew **ELF loader listening on loopback
-   `127.0.0.1:9021`** (for example `elfldr`, which you must have running on the
-   console), stream the bundled `/app0/lapy.elf` one-shot helper (built from
-   source and target-locked to `PPSA99742`), complete the 24-byte `ELV1`
-   exchange, and re-probe `/data`. **This route only works when a loader is
-   listening on `127.0.0.1:9021`**.
-4. **`route=none`** — Otherwise (nothing listening on `127.0.0.1:9021`, push
-   rejected, timeout, or `/data/fallout2` cannot be created), clean up any
-   `/download0` request/result files and fall back cleanly to sandbox storage
-   (`/download0/fallout2/` and `/app0/fallout2/`).
+   (MIT, started by you, never bundled) and poll up to a bounded window. This is
+   the fallback for consoles without ShadowMountPlus, or with its automatic
+   mount disabled.
+3. **`route=none`** — Otherwise (no resident daemon answered, or
+   `/data/fallout2` cannot be created), clean up any `/download0` request/result
+   files and fall back cleanly to sandbox storage (`/download0/fallout2/` and
+   `/app0/fallout2/`).
 
-When `/data` elevation succeeds (`existing`, `resident`, or `helper`), writable
+The title no longer pushes an elevation helper of its own: no `lapy.elf` is
+built, bundled, or sent to a loopback loader. Elevation is the environment's job
+(ShadowMountPlus) or the resident daemon's.
+
+When `/data` elevation succeeds (`existing` or `resident`), writable
 state moves to `/data/fallout2/`, and the title rediscovers its app directory
 (the first of `/app0`, `/system_ex/app/<TITLE_ID>`, `/data/homebrew/<TITLE_ID>`,
 or `/mnt/sandbox/<TITLE_ID>_000/app0` containing `eboot.bin`) because elevation
@@ -301,7 +289,7 @@ other entry.
 Startup prints a single storage summary line to `stderr` / title output:
 
 ```text
-[f2-ps5] storage access=<status> route=<existing|resident|helper|none> app=<app_dir> data=<root> migrated=<n>
+[f2-ps5] storage access=<status> route=<existing|resident|none> app=<app_dir> data=<root> migrated=<n>
 ```
 
 At startup the title also resolves the two base archives and proves that the
@@ -499,12 +487,12 @@ repeat builds without changing the build output.
 
 ## Troubleshooting
 
-**Settings or saves revert when I quit.** Without a running resident Lapy JB
-Daemon or a homebrew ELF loader listening on `127.0.0.1:9021` for the bundled
-`/app0/lapy.elf` fallback, the title falls back to `/download0/fallout2/`
-(when elevated via `existing`, `resident`, or `helper` it writes to
-`/data/fallout2/`). If your loader does not provide a writable mount,
-preferences and saves are discarded on exit. Check the `[f2-ps5] storage …`
+**Settings or saves revert when I quit.** `/data` comes from the environment:
+ShadowMountPlus 1.7beta4+ mounts it into the sandbox automatically, and a
+resident Lapy JB Daemon is the fallback. With neither, the title falls back to
+`/download0/fallout2/`; when elevated (`existing` or `resident`) it writes to
+`/data/fallout2/`. If neither is present, preferences and saves are discarded on
+exit. Check the `[f2-ps5] storage …`
 and `storage ready` lines in the log, and do not run the title from `/data` —
 that tree is read-only game data.
 
@@ -566,11 +554,10 @@ before it. `tools/apply-port.sh` applies exactly this list.
 | `0020-seed-screen-settings.patch` | Seeds missing `[screen]` keys (`resolution_x=1920`, `resolution_y=1080`, `scale=2`) in `fallout2.cfg` before settings load, logs the active `display logical=...` geometry in `svga.cc`, updates staging to 14 members, and adds host seeding tests. |
 | `0021-reproducible-zip.patch` | Makes `PPSA99742.zip` byte-reproducible for identical inputs using explicit `ZipInfo` metadata, fixed compression settings, and a double-pack byte-equality check in `ps5/stage.sh` without modifying on-disk mtimes. |
 | `0022-seed-screen-on-migration.patch` | Upgrades a migrated `fallout2.cfg` holding exact engine defaults (`640×480`, `scale=1`) to `1920×1080`, `scale=2` once when `.migrated` is written, extending host seeding tests. |
-| `0023-bundled-lapy-helper.patch` | Restores bundled one-shot `/app0/lapy.elf` (`PPSA99742`) built from pinned sources via `build-lapy-helper.py`, adds route-3 loopback (`127.0.0.1:9021`) fallback after `existing` and `resident`, stages helper/licences into the 18-member ZIP, extends host route tests, and tidies `0018` headers. |
 
 New slices take the next free `00NN` and must apply after the ones they build on.
 
-Reproducibility, verified on 2026-11-26 by applying the full 19-patch series
+Reproducibility, verified on 2026-11-26 by applying the full 18-patch series
 to a fresh checkout of `df05015` and hashing the result with `git write-tree`:
 `1ed9ba94a899b3c9013a0dd10a74d02c4d1f9b99`.
 
