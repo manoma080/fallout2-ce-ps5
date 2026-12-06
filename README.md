@@ -487,12 +487,28 @@ So the deal is simple:
 The optional `Build title ZIP` workflow exists for exactly this: a GitHub-hosted
 `ubuntu-24.04` runner builds the same `Dockerfile` image from
 `deps/apt-packages.txt`, runs `tools/build-local.sh` (which fetches and verifies
-all inputs from `deps/pins.json`), prints the package SHA-256, and uploads it
-for 1 day as an artifact named `…PERSONAL-USE-ONLY-DO-NOT-REDISTRIBUTE` for the
-person who triggered it. The workflow has a prominent step summary saying the
-same thing, is restricted to `workflow_dispatch`, and never creates a GitHub
-Release or attaches a binary to one. Docker Buildx layer caching speeds up
-repeat builds without changing the build output.
+all inputs from `deps/pins.json`), and prints the package SHA-256. Whether it also
+hands you the ZIP depends on where it runs:
+
+- **Private repository:** the package is uploaded for 1 day as an artifact named
+  `…PERSONAL-USE-ONLY-DO-NOT-REDISTRIBUTE`, visible only to people with access to
+  that repository.
+- **Public repository:** the build runs and prints the digests, but nothing is
+  uploaded. GitHub serves every artifact of a public repository to anyone who is
+  signed in, and that is the redistribution this licence forbids, so the upload
+  step is skipped by design.
+
+So, if you want the workflow to give you a ZIP: **fork this repository, make your
+fork private** (Settings → General → Danger zone → Change visibility → Private),
+and run *Actions → Build title ZIP → Run workflow* on your fork's `main`. On this
+repository or on a public fork, build locally instead — `bash tools/build-local.sh`
+writes `./dist/PPSA99742.zip` (see above); the output is byte-identical to what CI
+produces.
+
+The workflow is restricted to `workflow_dispatch`, has a prominent step summary
+stating the licence position, and never creates a GitHub Release or attaches a
+binary to one. Docker Buildx layer caching speeds up repeat builds without
+changing the build output.
 
 ## Troubleshooting
 

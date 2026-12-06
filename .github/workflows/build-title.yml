@@ -91,6 +91,12 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload artifact (short-lived, personal use only)
+        # Only a private repository may hand the package back. GitHub serves every
+        # workflow artifact of a public repository to anyone, and an uploaded ZIP
+        # is exactly the redistribution the licence above forbids, so on a public
+        # repository the build stops at the printed digests. Fork, make your fork
+        # private, and run the workflow there if you want the artifact.
+        if: ${{ github.event.repository.private }}
         uses: actions/upload-artifact@b4b15b8c7c6ac21ea08fcf65892d2ee8f75cf882 # v4.4.3
         with:
           name: fallout2-ce-ps5-PPSA99742-PERSONAL-USE-ONLY-DO-NOT-REDISTRIBUTE
