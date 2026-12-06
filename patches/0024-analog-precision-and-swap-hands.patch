@@ -41,7 +41,7 @@ index b086702..85da572 100644
 +# Others: none, right_click, back, combat, rest, item_action.
 +# Example: up = swap_hands
 diff --git a/ps5/tests/controller_test.cc b/ps5/tests/controller_test.cc
-index 6f308f4..34719e1 100644
+index 6f308f4..0d7e6ce 100644
 --- a/ps5/tests/controller_test.cc
 +++ b/ps5/tests/controller_test.cc
 @@ -159,13 +159,17 @@ static void testStick()
@@ -157,16 +157,41 @@ index 6f308f4..34719e1 100644
  static void testMapPanDirectionsAndRearming()
  {
      ps5::MapPan pan;
-@@ -742,7 +798,7 @@ static void testTriggerShortcuts()
+@@ -704,6 +760,8 @@ static void testTriggerModel()
+ static void testTriggerShortcuts()
+ {
+     assert(SDL_Init(SDL_INIT_VIDEO) == 0);
++    simulateScrollCooldown = true;
++    tick = 1000;
+     assert(directInputInit());
+ 
+     const int index = SDL_JoystickAttachVirtual(SDL_JOYSTICK_TYPE_GAMECONTROLLER,
+@@ -716,6 +774,7 @@ static void testTriggerShortcuts()
+     auto read = []() {
+         MouseData mouse {};
+         assert(mouseDeviceGetData(&mouse));
++        return mouse;
+     };
+     // SDL normalises this backend's trigger axis to 0..32767 (released..full);
+     // a virtual joystick takes the raw -32768..32767 value, so map it here and
+@@ -742,55 +801,73 @@ static void testTriggerShortcuts()
      released();
      assert(keys.empty());
  
 -    // Well below the threshold is still "not pressed"; past it is a press.
-+    // L2 defaults to analog precision, so squeezing L2 emits no hotkey.
++    // L2 defaults to analog precision: at 4000 with stick idle the cursor is
++    // untouched and no hotkey is emitted; past the digital threshold it still
++    // emits no hotkey.
++    ps5::controllerSetPosition(100, 100);
      trigger(SDL_CONTROLLER_AXIS_TRIGGERLEFT, 4000);
      dispatch();
-     read();
-@@ -750,47 +806,31 @@ static void testTriggerShortcuts()
+-    read();
+-    assert(keys.empty() && "a trigger below the threshold must not emit");
++    {
++        const MouseData idle = read();
++        assert(idle.x == 100 && idle.y == 100);
++    }
++    assert(keys.empty() && "L2 in precision mode must not emit a hotkey");
  
      trigger(SDL_CONTROLLER_AXIS_TRIGGERLEFT, 20000);
      dispatch();
@@ -175,14 +200,21 @@ index 6f308f4..34719e1 100644
 +    assert(keys.empty() && "L2 in precision mode must not emit a hotkey");
  
 -    // Held: repeated dispatch and pointer reads must not repeat the shortcut.
-+    // R2 opens the Skilldex, on its own axis and its own key.
-+    trigger(SDL_CONTROLLER_AXIS_TRIGGERRIGHT, 32767);
-     dispatch();
-+    assert((keys == std::vector<int>{KEY_LOWERCASE_S}));
+-    dispatch();
++    // R2 defaults to digital Skilldex: below the 8192 threshold it does not
++    // emit; past the threshold it emits once and does not repeat while held.
++    released();
++    trigger(SDL_CONTROLLER_AXIS_TRIGGERRIGHT, 4000);
      dispatch();
      read();
 -    read();
--    dispatch();
++    assert(keys.empty() && "a digital trigger below the threshold must not emit");
++
++    trigger(SDL_CONTROLLER_AXIS_TRIGGERRIGHT, 20000);
++    dispatch();
++    assert((keys == std::vector<int>{KEY_LOWERCASE_S}));
+     dispatch();
++    read();
      assert(keys.size() == 1);
  
      // Release does not emit; a fresh press does.
@@ -202,16 +234,33 @@ index 6f308f4..34719e1 100644
 -    dispatch();
 -    read();
 -    assert(keys.size() == 3);
--
++    assert(keys.size() == 2 && keys.back() == KEY_LOWERCASE_S);
+ 
 -    // Both triggers released, then pressed together: one emission each, in the
 -    // same dispatch pass.
--    released();
++    // Both triggers pressed at once (L2 analog mid-pull + R2 digital): R2 fires
++    // exactly once while L2 contributes analog precision pressure and no hotkey.
+     released();
 -    assert(keys.size() == 3);
 -    trigger(SDL_CONTROLLER_AXIS_TRIGGERLEFT, 32767);
--    trigger(SDL_CONTROLLER_AXIS_TRIGGERRIGHT, 32767);
--    dispatch();
++    keys.clear();
++    ps5::controllerSetPosition(100, 100);
++    trigger(SDL_CONTROLLER_AXIS_TRIGGERLEFT, 16384);
+     trigger(SDL_CONTROLLER_AXIS_TRIGGERRIGHT, 32767);
++    assert(SDL_JoystickSetVirtualAxis(device, SDL_CONTROLLER_AXIS_LEFTX, 32767) == 0);
++    SDL_PumpEvents();
++    tick += 50;
++    {
++        const MouseData slowed = read();
++        const int expectedX = static_cast<int>(100.0 + 500.0 * ps5::precisionFactor(16384 / 32767.0) * 0.05);
++        assert(slowed.x == expectedX && slowed.x < 125 && slowed.y == 100);
++    }
+     dispatch();
 -    assert(keys.size() == 5 && keys[3] == KEY_TAB && keys[4] == KEY_LOWERCASE_S);
-+    assert(keys.size() == 2 && keys.back() == KEY_LOWERCASE_S);
++    assert((keys == std::vector<int>{KEY_LOWERCASE_S}) && "R2 must fire once while L2 emits no hotkey");
++    assert(SDL_JoystickSetVirtualAxis(device, SDL_CONTROLLER_AXIS_LEFTX, 0) == 0);
++    SDL_PumpEvents();
++    tick += 50;
  
      // Ignored in exactly the contexts where the other shortcuts are ignored
      // (the hotkey pump is disabled), and not deferred until it is enabled.
@@ -222,7 +271,7 @@ index 6f308f4..34719e1 100644
      dispatch(false);
      dispatch();
      read();
-@@ -816,16 +856,16 @@ static void testTriggerShortcuts()
+@@ -816,16 +893,16 @@ static void testTriggerShortcuts()
      assert(keys.size() == 1 && keys.back() == KEY_LOWERCASE_S);
  
      // No clash with Circle-as-Back: inside a modal Circle still emits exactly
@@ -243,7 +292,15 @@ index 6f308f4..34719e1 100644
      dispatch();
      read();
      assert(keys.size() == 2);
-@@ -897,29 +937,39 @@ static void testControlMap()
+@@ -834,6 +911,7 @@ static void testTriggerShortcuts()
+     assert(keys.size() == 2);
+     GameMode::exitGameMode(GameMode::kPipboy);
+ 
++    simulateScrollCooldown = false;
+     SDL_GameControllerClose(probe);
+     assert(SDL_JoystickDetachVirtual(index) == 0);
+     SDL_JoystickClose(device);
+@@ -897,29 +975,39 @@ static void testControlMap()
      assert(actionOf(defaults, ps5::L1) == ps5::Action::Character);
      assert(actionOf(defaults, ps5::R1) == ps5::Action::Pipboy);
      assert(actionOf(defaults, ps5::Options) == ps5::Action::Escape);
@@ -286,7 +343,7 @@ index 6f308f4..34719e1 100644
      // The shipped default file must parse cleanly and change nothing.
      {
          auto shipped = defaults;
-@@ -1101,10 +1151,117 @@ static void testRemapSeam()
+@@ -1101,10 +1189,195 @@ static void testRemapSeam()
      rmdir(root.c_str());
  }
  
@@ -355,9 +412,91 @@ index 6f308f4..34719e1 100644
 +        directInputFree();
 +    }
 +
-+    // 2. Override: l2 = map emits KEY_TAB, dpad_up = swap_hands emits KEY_LOWERCASE_B.
++    // 2. Override: l2 = map emits KEY_TAB; all four dpad_* aliases fire their
++    // own distinct keys once per press, and held dpad_down = map follows the
++    // one-shot-per-edge rule without repeating.
 +    {
-+        const char body[] = "[controls]\nl2 = map\ndpad_up = swap_hands\n";
++        const char body[] =
++            "[controls]\n"
++            "l2 = map\n"
++            "dpad_up = swap_hands\n"
++            "dpad_down = map\n"
++            "dpad_left = combat\n"
++            "dpad_right = rest\n";
++        const std::string root = writeConfigDir(body, sizeof(body) - 1);
++        const std::string cfg = root + "/control-override.cfg";
++        testAssetRoot = root;
++        assert(directInputInit());
++
++        const int index = SDL_JoystickAttachVirtual(SDL_JOYSTICK_TYPE_GAMECONTROLLER,
++            SDL_CONTROLLER_AXIS_MAX, SDL_CONTROLLER_BUTTON_MAX, 0);
++        assert(index >= 0 && SDL_IsGameController(index));
++        SDL_Joystick* device = SDL_JoystickOpen(index);
++        assert(device != nullptr);
++
++        auto dispatch = []() {
++            SDL_PumpEvents();
++            ps5::controllerDispatchHotkeys(true, emit);
++        };
++        auto read = []() {
++            MouseData mouse {};
++            assert(mouseDeviceGetData(&mouse));
++        };
++        read();
++        dispatch();
++        keys.clear();
++
++        assert(SDL_JoystickSetVirtualAxis(device, SDL_CONTROLLER_AXIS_TRIGGERLEFT, 32767) == 0);
++        dispatch();
++        assert((keys == std::vector<int>{KEY_TAB}));
++
++        assert(SDL_JoystickSetVirtualButton(device, SDL_CONTROLLER_BUTTON_DPAD_UP, true) == 0);
++        dispatch();
++        assert((keys == std::vector<int>{KEY_TAB, KEY_LOWERCASE_B}));
++        assert(SDL_JoystickSetVirtualButton(device, SDL_CONTROLLER_BUTTON_DPAD_UP, false) == 0);
++        dispatch();
++
++        // Held dpad_down = map emits KEY_TAB once on the press edge and does not
++        // repeat across subsequent dispatch/read cycles while held.
++        assert(SDL_JoystickSetVirtualButton(device, SDL_CONTROLLER_BUTTON_DPAD_DOWN, true) == 0);
++        dispatch();
++        assert((keys == std::vector<int>{KEY_TAB, KEY_LOWERCASE_B, KEY_TAB}));
++        dispatch();
++        read();
++        dispatch();
++        assert(keys.size() == 3);
++        assert(SDL_JoystickSetVirtualButton(device, SDL_CONTROLLER_BUTTON_DPAD_DOWN, false) == 0);
++        dispatch();
++        assert(keys.size() == 3);
++
++        assert(SDL_JoystickSetVirtualButton(device, SDL_CONTROLLER_BUTTON_DPAD_LEFT, true) == 0);
++        dispatch();
++        assert((keys == std::vector<int>{KEY_TAB, KEY_LOWERCASE_B, KEY_TAB, KEY_LOWERCASE_A}));
++        assert(SDL_JoystickSetVirtualButton(device, SDL_CONTROLLER_BUTTON_DPAD_LEFT, false) == 0);
++        dispatch();
++
++        assert(SDL_JoystickSetVirtualButton(device, SDL_CONTROLLER_BUTTON_DPAD_RIGHT, true) == 0);
++        dispatch();
++        assert((keys == std::vector<int>{KEY_TAB, KEY_LOWERCASE_B, KEY_TAB, KEY_LOWERCASE_A, KEY_LOWERCASE_Z}));
++        assert(SDL_JoystickSetVirtualButton(device, SDL_CONTROLLER_BUTTON_DPAD_RIGHT, false) == 0);
++        dispatch();
++        assert(keys.size() == 5);
++
++        assert(SDL_JoystickDetachVirtual(index) == 0);
++        SDL_JoystickClose(device);
++        directInputFree();
++        testAssetRoot.clear();
++        unlink(cfg.c_str());
++        rmdir(root.c_str());
++    }
++
++    // 3. Deterministic override precedence: when both `up` and `dpad_up` appear
++    // in the same file, the last line wins.
++    {
++        const char body[] =
++            "[controls]\n"
++            "up = rest\n"
++            "dpad_up = swap_hands\n";
 +        const std::string root = writeConfigDir(body, sizeof(body) - 1);
 +        const std::string cfg = root + "/control-override.cfg";
 +        testAssetRoot = root;
@@ -378,13 +517,9 @@ index 6f308f4..34719e1 100644
 +        dispatch();
 +        keys.clear();
 +
-+        assert(SDL_JoystickSetVirtualAxis(device, SDL_CONTROLLER_AXIS_TRIGGERLEFT, 32767) == 0);
-+        dispatch();
-+        assert((keys == std::vector<int>{KEY_TAB}));
-+
 +        assert(SDL_JoystickSetVirtualButton(device, SDL_CONTROLLER_BUTTON_DPAD_UP, true) == 0);
 +        dispatch();
-+        assert((keys == std::vector<int>{KEY_TAB, KEY_LOWERCASE_B}));
++        assert((keys == std::vector<int>{KEY_LOWERCASE_B}));
 +
 +        assert(SDL_JoystickDetachVirtual(index) == 0);
 +        SDL_JoystickClose(device);
@@ -404,7 +539,7 @@ index 6f308f4..34719e1 100644
      testMapPanDirectionsAndRearming();
      testControlMap();
      testTriggerModel();
-@@ -1113,5 +1270,6 @@ int main()
+@@ -1113,5 +1386,6 @@ int main()
      testCircleBack();
      testTriggerShortcuts();
      testRemapSeam();

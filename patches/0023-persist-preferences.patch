@@ -1,9 +1,9 @@
 diff --git a/ps5/test-preferences.sh b/ps5/test-preferences.sh
 new file mode 100755
-index 0000000..305c309
+index 0000000..8cfe844
 --- /dev/null
 +++ b/ps5/test-preferences.sh
-@@ -0,0 +1,39 @@
+@@ -0,0 +1,40 @@
 +#!/usr/bin/env bash
 +set -euo pipefail
 +cd -- "$(dirname -- "$0")/.."
@@ -40,15 +40,16 @@ index 0000000..305c309
 +    -Wl,--gc-sections "${sdl_libs[@]}" -lz -o "$tmp/preferences_test"
 +
 +"$tmp/preferences_test" persist-on-load "$tmp/assets" "$tmp/state"
++"$tmp/preferences_test" corrupt-on-load "$tmp/assets" "$tmp/state"
 +"$tmp/preferences_test" save-fail-log "$tmp/assets" "$tmp/state"
 +
 +echo 'PS5 preferences persistence tests passed'
 diff --git a/ps5/tests/preferences_test.cc b/ps5/tests/preferences_test.cc
 new file mode 100644
-index 0000000..6bcc88b
+index 0000000..bf2fcf3
 --- /dev/null
 +++ b/ps5/tests/preferences_test.cc
-@@ -0,0 +1,205 @@
+@@ -0,0 +1,237 @@
 +#include <cassert>
 +#include <cstdio>
 +#include <cstdlib>
@@ -224,6 +225,38 @@ index 0000000..6bcc88b
 +        assert(fallout::settings.preferences.subtitles == true);
 +
 +        // 3. fallout2.cfg is byte-identical after the load.
++        assert(readBytes(cfgPath) == beforeCfg);
++    } else if (mode == "corrupt-on-load") {
++        const std::string beforeCfg = readBytes(cfgPath);
++        const std::string corruptPath = state + "/corrupt_prefs.bin";
++        {
++            fallout::File* corruptOut = fallout::fileOpen(corruptPath.c_str(), "wb");
++            assert(corruptOut != nullptr);
++            assert(fallout::fileWriteInt32(corruptOut, static_cast<int>(fallout::GAME_DIFFICULTY_NORMAL)) == 0);
++            fallout::fileClose(corruptOut);
++        }
++
++        fallout::File* loadStream = fallout::fileOpen(corruptPath.c_str(), "rb");
++        assert(loadStream != nullptr);
++        assert(fallout::preferencesLoad(loadStream) == -1);
++        fallout::fileClose(loadStream);
++
++        // 1. settings.preferences is unchanged from cfg-derived values.
++        assert(fallout::settings.preferences.subtitles == true);
++
++        // 2. In-memory globals still match cfg (subtitles=1), verified via
++        // preferencesSave() and _SavePrefs(0).
++        const std::string checkPath = state + "/check_corrupt_prefs.bin";
++        fallout::File* checkStream = fallout::fileOpen(checkPath.c_str(), "wb");
++        assert(checkStream != nullptr);
++        assert(fallout::preferencesSave(checkStream) == 0);
++        fallout::fileClose(checkStream);
++        assert(readSubtitlesFromSavedBlock(checkPath) == 1);
++
++        fallout::_SavePrefs(0);
++        assert(fallout::settings.preferences.subtitles == true);
++
++        // 3. fallout2.cfg is byte-identical afterwards.
 +        assert(readBytes(cfgPath) == beforeCfg);
 +    } else if (mode == "save-fail-log") {
 +        std::fflush(stderr);

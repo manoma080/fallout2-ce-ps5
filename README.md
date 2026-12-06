@@ -377,10 +377,11 @@ Notes:
 
 - Shortcuts are one press per hold and mean the same as the key in the current
   screen; they do not repeat.
-- R2 (and L2 when remapped away from `precision`) are read as buttons past a
-  quarter-travel threshold, so they behave like the other shortcuts: a squeeze
-  fires once, a release and a second squeeze fires again. L2 in `precision` mode
-  is continuous analog travel with a 6% deadzone and emits no digital hotkey.
+- Triggers not bound to `precision` (R2 by default, and L2 when remapped away
+  from `precision`) are read as buttons past a quarter-travel threshold, so they
+  behave like the other shortcuts: a squeeze fires once, a release and a second
+  squeeze fires again. Whichever trigger (`l2` or `r2`) carries `precision` is
+  continuous analog travel with a 6% deadzone and emits no digital hotkey.
   They are ignored wherever the other shortcuts are ignored (shortcut pump off,
   pad suspended or not physically connected).
 - Right-stick panning works only in the local map, not in menus, dialogue, the
@@ -431,8 +432,9 @@ Grammar, exactly:
 - `back_or_right` is one action with two meanings: right-click in the world,
   Back/Cancel in modals. Move it to another button and the rule moves with it.
 - `back` is always Escape, `precision` slows the pointer (continuous analog travel
-  when bound to `l2`, or full-press slow mode when bound to a digital button),
-  `space` ends a combat turn. `left_click` and `right_click` are the mouse buttons.
+  on whichever trigger carries it — `l2` or `r2` — or full-press slow mode when
+  bound to a digital button), `space` ends a combat turn. `left_click` and
+  `right_click` are the mouse buttons.
 
 The touchpad is a single SDL button. `SDL_GameControllerGetButton` cannot tell
 its left half from its right, so `touch` applies to the whole surface; the
