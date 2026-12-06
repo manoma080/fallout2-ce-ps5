@@ -53,7 +53,7 @@ hardware. Expect to be the first person to boot it.
 | Console | PS5 that can run homebrew titles through a payload/loader. No exploit is included or described here. |
 | Payload SDK | `ps5-payload-dev/sdk` at `611893fc25ef3e138f5bc2c90d829d8b58174cd2` (v0.42-derived), supplied as a prepared `ps5-payload-sdk` directory. The stock v0.50 SDK is **not** a supported substitute. |
 | Native tooling | Minimal native CRT, host converter (`ps5-native-tool` sources), clean-room `libc.prx` generator fetched into `ps5/native/` by `tools/pins.sh fetch` from [`manoma080/ps5-native-app-boilerplate@44ae1dab`](https://github.com/manoma080/ps5-native-app-boilerplate/tree/44ae1dab529654eac795d2a7c4f5a0425102b8d7) (`GPL-3.0-or-later`; see [NOTICE.md](NOTICE.md) for provenance). |
-| Build host | Linux x86-64 (Ubuntu 24.04 with Clang/LLVM 18, `lld-18`, `libclang-rt-18-dev`, CMake, Ninja; or an equivalent Linux container such as `ps5-ce-build:fc44-link`). |
+| Build host | Linux x86-64 (Ubuntu 24.04 with Clang/LLVM 18, `lld-18`, `libclang-rt-18-dev`, CMake, Ninja; or an equivalent Linux container built from `Dockerfile`). |
 | Host tools | `git`, `curl`, `wget`, `python3` (3.8+), `cmake`, `ninja`, `zip`, `unzip`, `sha256sum`, Clang/LLVM 18, ~10 GB free disk. |
 | Game data | Your own Fallout 2 installation. See the next section. |
 
@@ -138,7 +138,7 @@ sudo xargs -a <(grep -Ev '^[[:space:]]*(#|$)' deps/apt-packages.txt) \
 bash tools/build.sh --out ../dist
 ```
 
-If you prefer an offline container build with `ps5-ce-build:fc44-link`, see
+For details of the underlying `ps5/build.sh` and `ps5/stage.sh` scripts, see
 [`../fallout2-ce/ps5/README.md`](../fallout2-ce/ps5/README.md) (added by patch
 0001).
 
@@ -568,9 +568,9 @@ before it. `tools/apply-port.sh` applies exactly this list.
 
 New slices take the next free `00NN` and must apply after the ones they build on.
 
-Reproducibility, verified on 2026-11-26 by applying the full 18-patch series
+Reproducibility, verified on 2026-12-06 by applying the full 20-patch series
 to a fresh checkout of `df05015` and hashing the result with `git write-tree`:
-`1ed9ba94a899b3c9013a0dd10a74d02c4d1f9b99`.
+`3dd7ba6753ef7f0ac7cbfdc7b189f9c0c27b0142`.
 
 Design notes:
 
