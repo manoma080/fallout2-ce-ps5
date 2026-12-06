@@ -570,7 +570,7 @@ New slices take the next free `00NN` and must apply after the ones they build on
 
 Reproducibility, verified on 2026-12-06 by applying the full 20-patch series
 to a fresh checkout of `df05015` and hashing the result with `git write-tree`:
-`3dd7ba6753ef7f0ac7cbfdc7b189f9c0c27b0142`.
+`65f36e634cecf96aeac84e6c1290924de0ee1c2d`.
 
 Design notes:
 
