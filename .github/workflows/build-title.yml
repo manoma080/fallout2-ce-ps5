@@ -64,6 +64,7 @@ jobs:
           set -euo pipefail
           title_id=$(bash tools/pins.sh get expect.title_zip.title_id)
           dist="$RUNNER_TEMP/dist"
+          echo "repository visibility: private=${IS_PRIVATE:-false}"
           cat "$dist/self-inspect.txt"
           ls -l "$dist"
           sha256sum \
