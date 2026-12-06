@@ -35,6 +35,8 @@ patches=(
     0020-seed-screen-settings.patch
     0021-reproducible-zip.patch
     0022-seed-screen-on-migration.patch
+    0023-persist-preferences.patch
+    0024-analog-precision-and-swap-hands.patch
 )
 for name in "${patches[@]}"; do
     patch="$root/patches/$name"

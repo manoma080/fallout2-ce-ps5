@@ -772,7 +772,7 @@ index 0000000..67002a8
 +for x in clang clang++ llvm-ar llvm-ranlib; do ln -sfn "/usr/bin/$x" "$p/build/host-bin/$x-18"; done
 +docker run --rm --network none -u "$(id -u):$(id -g)" \
 +  -v "$PWD:/work/engine:Z" -w /work/engine -e PATH=/work/engine/ps5/build/host-bin:/usr/bin:/usr/sbin \
-+  ps5-ce-build:fc44-link bash ps5/build.sh
++  "${PINNED_BUILD_CONTAINER:?set to the pinned build container}" bash ps5/build.sh
 +PS5_ICON_PATH=/path/to/port-repo/assets/icon0.png bash ps5/stage.sh /path/to/new/output-directory
 +```
 +

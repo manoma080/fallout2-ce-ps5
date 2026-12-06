@@ -1,0 +1,688 @@
+diff --git a/ps5/control-override.cfg b/ps5/control-override.cfg
+index b086702..85da572 100644
+--- a/ps5/control-override.cfg
++++ b/ps5/control-override.cfg
+@@ -1,28 +1,24 @@
+-# Fallout 2 CE control override: read at startup from
+-# /app0/fallout2/control-override.cfg, never written back. Uncomment a line to
+-# remap it; unmentioned buttons keep their shipped action. Unknown
+-# buttons/actions are logged and skipped; a malformed file is ignored whole.
+-# One [controls] section, then "button = action". 1 KiB maximum.
++# Fallout 2 CE control override (/app0/fallout2/control-override.cfg, 1 KiB max).
++# Uncomment a line to remap it; unmentioned buttons keep their defaults.
++# All four D-pad directions are remappable (up/down/left/right or dpad_*).
+ [controls]
+ #
+ # cross    = left_click
+-# circle   = back_or_right   ; right click in the world, Back in modals
++# circle   = back_or_right   ; right click in world, Back in modals
+ # square   = enter
+ # triangle = inventory
+ # l1       = character
+ # r1       = pipboy
+ # options  = escape
+-# r3       = precision       ; hold for a slow pointer
+-# up       = arrow_up
++# r3       = swap_hands      ; click to swap active hand
++# up       = arrow_up        ; dpad_up/dpad_down/dpad_left/dpad_right
+ # down     = arrow_down
+ # left     = arrow_left
+ # right    = arrow_right
+ # touch    = map             ; one button, both halves alike
+-# l2       = map
++# l2       = precision       ; analog when bound to l2: harder = slower
+ # r2       = skilldex
+ # l3       = space           ; end turn in combat
+ #
+-# Others: none, right_click, back, swap_hands, combat, rest, item_action.
+-# Example -- Back on L2, map on Circle:
+-# l2 = back_or_right
+-# circle = map
++# Others: none, right_click, back, combat, rest, item_action.
++# Example: up = swap_hands
+diff --git a/ps5/tests/controller_test.cc b/ps5/tests/controller_test.cc
+index 6f308f4..0d7e6ce 100644
+--- a/ps5/tests/controller_test.cc
++++ b/ps5/tests/controller_test.cc
+@@ -159,13 +159,17 @@ static void testStick()
+     assert(frame.x == 337 && frame.y == 257);
+     frame = pad.update({true, 1, 0}, 10.0);
+     assert(frame.x == 362 && frame.y == 257);
++    // R3 is SwapHands, not precision, so holding R3 never slows the cursor.
+     frame = pad.update({true, 1, 0, ps5::R3}, 0.05);
+-    assert(frame.x == 371 && frame.pressed == ps5::R3);
++    assert(frame.x == 387 && frame.pressed == ps5::R3);
+     frame = pad.update({true, std::numeric_limits<double>::quiet_NaN(), 0}, 0.05);
+-    assert(frame.x == 371 && frame.released == ps5::R3);
++    assert(frame.x == 387 && frame.released == ps5::R3);
++    // Full analog precision slows 500 px/s * 0.15 * 0.05s = 3.75 px -> 391.
++    frame = pad.update({true, 1, 0, 0, 1.0}, 0.05);
++    assert(frame.x == 391);
+     pad.resize(320, 240);
+     frame = pad.update({}, 0);
+-    assert(frame.x == 185 && frame.y == 128);
++    assert(frame.x == 195 && frame.y == 128);
+     pad.setPosition(318, 238);
+     frame = pad.update({true, 1, 1}, 0.05);
+     assert(frame.x == 319 && frame.y == 239);
+@@ -176,9 +180,9 @@ static void testStick()
+ 
+ static void testResolutionAwareStickSpeed()
+ {
+-    for (bool precision : {false, true}) {
+-        const auto buttons = precision ? std::uint32_t{ps5::R3} : 0u;
+-        const int expected = precision ? 9 : 25;
++    for (double pressure : {0.0, 1.0}) {
++        const double factor = pressure == 1.0 ? ps5::kMinSpeedFactor : 1.0;
++        const double expected = 25.0 * factor;
+         ps5::Pad pad(640, 480);
+         pad.update({true}, 0);
+         for (int width : {640, 1920, 640}) {
+@@ -186,19 +190,71 @@ static void testResolutionAwareStickSpeed()
+             const int scale = width / 640;
+             pad.resize(width, height);
+             pad.setPosition(100, 100);
+-            auto frame = pad.update({true, 1, 0, buttons}, 0.05);
+-            assert(frame.x == 100 + scale * expected && frame.y == 100);
++            auto frame = pad.update({true, 1, 0, 0, pressure}, 0.05);
++            assert(frame.x == static_cast<int>(100 + scale * expected) && frame.y == 100);
+             pad.setPosition(100, 100);
+-            frame = pad.update({true, 0, 1, buttons}, 0.05);
+-            assert(frame.x == 100 && frame.y == 100 + scale * expected);
++            frame = pad.update({true, 0, 1, 0, pressure}, 0.05);
++            assert(frame.x == 100 && frame.y == static_cast<int>(100 + scale * expected));
+             pad.setPosition(100, 100);
+-            frame = pad.update({true, 1, 1, buttons}, 0.05);
+-            const int diagonal = static_cast<int>(scale * expected / std::sqrt(2.0));
+-            assert(frame.x == 100 + diagonal && frame.y == 100 + diagonal);
++            frame = pad.update({true, 1, 1, 0, pressure}, 0.05);
++            const int diagonal = static_cast<int>(100 + scale * expected / std::sqrt(2.0));
++            assert(frame.x == diagonal && frame.y == diagonal);
+         }
+     }
+ }
+ 
++static void testAnalogPrecisionCurve()
++{
++    const double inputs[] = {
++        0.0, 0.05, 0.25, 0.5, 0.75, 1.0,
++        std::numeric_limits<double>::quiet_NaN(), -1.0, 2.0
++    };
++    double prevFactor = 1.0;
++    for (int i = 0; i < 9; ++i) {
++        const double raw = inputs[i];
++        double p = std::isfinite(raw) ? std::clamp(raw, 0.0, 1.0) : 0.0;
++        const double t = (p <= ps5::kTriggerDeadzone)
++            ? 0.0
++            : (p - ps5::kTriggerDeadzone) / (1.0 - ps5::kTriggerDeadzone);
++        const double expected = 1.0 - (1.0 - ps5::kMinSpeedFactor) * std::pow(t, ps5::kTriggerExponent);
++        const double actual = ps5::precisionFactor(raw);
++        assert(std::abs(actual - expected) < 1e-12);
++        if (i < 6) {
++            assert(actual <= prevFactor + 1e-12);
++            prevFactor = actual;
++        }
++    }
++    assert(ps5::precisionFactor(0.05) == 1.0);
++    assert(ps5::precisionFactor(std::numeric_limits<double>::quiet_NaN()) == 1.0);
++    assert(ps5::precisionFactor(-1.0) == 1.0);
++    assert(std::abs(ps5::precisionFactor(1.0) - 0.15) < 1e-12);
++    assert(std::abs(ps5::precisionFactor(2.0) - 0.15) < 1e-12);
++
++    // Verify Pad::update() matches the curve at 640x480 and 1920x1080.
++    for (int width : {640, 1920}) {
++        const int height = width == 640 ? 480 : 1080;
++        const double scale = width / 640.0;
++        ps5::Pad pad(width, height);
++        pad.update({true}, 0);
++        for (double raw : {0.0, 0.25, 0.5, 0.75, 1.0}) {
++            pad.setPosition(100, 100);
++            const auto frame = pad.update({true, 1, 0, 0, raw}, 0.05);
++            const int expectedX = static_cast<int>(100.0 + 500.0 * scale * ps5::precisionFactor(raw) * 0.05);
++            assert(frame.x == expectedX);
++        }
++    }
++
++    // Digital fallback and precedence: R3 bound to precision uses kMinSpeedFactor,
++    // while analog L2 pressure takes precedence when L2 is also bound and pressed.
++    ps5::Pad pad(640, 480);
++    pad.setPrecisionButton(ps5::L2 | ps5::R3);
++    pad.update({true}, 0);
++    pad.setPosition(100, 100);
++    assert(pad.update({true, 1, 0, ps5::R3, 0.0}, 0.05).x == static_cast<int>(100.0 + 25.0 * 0.15));
++    pad.setPosition(100, 100);
++    assert(pad.update({true, 1, 0, ps5::R3, 0.5}, 0.05).x == static_cast<int>(100.0 + 25.0 * ps5::precisionFactor(0.5)));
++}
++
+ static void testMapPanDirectionsAndRearming()
+ {
+     ps5::MapPan pan;
+@@ -704,6 +760,8 @@ static void testTriggerModel()
+ static void testTriggerShortcuts()
+ {
+     assert(SDL_Init(SDL_INIT_VIDEO) == 0);
++    simulateScrollCooldown = true;
++    tick = 1000;
+     assert(directInputInit());
+ 
+     const int index = SDL_JoystickAttachVirtual(SDL_JOYSTICK_TYPE_GAMECONTROLLER,
+@@ -716,6 +774,7 @@ static void testTriggerShortcuts()
+     auto read = []() {
+         MouseData mouse {};
+         assert(mouseDeviceGetData(&mouse));
++        return mouse;
+     };
+     // SDL normalises this backend's trigger axis to 0..32767 (released..full);
+     // a virtual joystick takes the raw -32768..32767 value, so map it here and
+@@ -742,55 +801,73 @@ static void testTriggerShortcuts()
+     released();
+     assert(keys.empty());
+ 
+-    // Well below the threshold is still "not pressed"; past it is a press.
++    // L2 defaults to analog precision: at 4000 with stick idle the cursor is
++    // untouched and no hotkey is emitted; past the digital threshold it still
++    // emits no hotkey.
++    ps5::controllerSetPosition(100, 100);
+     trigger(SDL_CONTROLLER_AXIS_TRIGGERLEFT, 4000);
+     dispatch();
+-    read();
+-    assert(keys.empty() && "a trigger below the threshold must not emit");
++    {
++        const MouseData idle = read();
++        assert(idle.x == 100 && idle.y == 100);
++    }
++    assert(keys.empty() && "L2 in precision mode must not emit a hotkey");
+ 
+     trigger(SDL_CONTROLLER_AXIS_TRIGGERLEFT, 20000);
+     dispatch();
+-    assert((keys == std::vector<int>{KEY_TAB}) && "L2 must open the map");
++    read();
++    assert(keys.empty() && "L2 in precision mode must not emit a hotkey");
+ 
+-    // Held: repeated dispatch and pointer reads must not repeat the shortcut.
+-    dispatch();
++    // R2 defaults to digital Skilldex: below the 8192 threshold it does not
++    // emit; past the threshold it emits once and does not repeat while held.
++    released();
++    trigger(SDL_CONTROLLER_AXIS_TRIGGERRIGHT, 4000);
+     dispatch();
+     read();
+-    read();
++    assert(keys.empty() && "a digital trigger below the threshold must not emit");
++
++    trigger(SDL_CONTROLLER_AXIS_TRIGGERRIGHT, 20000);
++    dispatch();
++    assert((keys == std::vector<int>{KEY_LOWERCASE_S}));
+     dispatch();
++    read();
+     assert(keys.size() == 1);
+ 
+     // Release does not emit; a fresh press does.
+-    trigger(SDL_CONTROLLER_AXIS_TRIGGERLEFT, 0);
++    trigger(SDL_CONTROLLER_AXIS_TRIGGERRIGHT, 0);
+     dispatch();
+     read();
+     assert(keys.size() == 1);
+-    trigger(SDL_CONTROLLER_AXIS_TRIGGERLEFT, 32767);
+-    dispatch();
+-    assert(keys.size() == 2 && keys.back() == KEY_TAB);
+-
+-    // R2 opens the Skilldex, on its own axis and its own key.
+     trigger(SDL_CONTROLLER_AXIS_TRIGGERRIGHT, 32767);
+     dispatch();
+-    assert(keys.size() == 3 && keys.back() == KEY_LOWERCASE_S);
+-    dispatch();
+-    read();
+-    assert(keys.size() == 3);
++    assert(keys.size() == 2 && keys.back() == KEY_LOWERCASE_S);
+ 
+-    // Both triggers released, then pressed together: one emission each, in the
+-    // same dispatch pass.
++    // Both triggers pressed at once (L2 analog mid-pull + R2 digital): R2 fires
++    // exactly once while L2 contributes analog precision pressure and no hotkey.
+     released();
+-    assert(keys.size() == 3);
+-    trigger(SDL_CONTROLLER_AXIS_TRIGGERLEFT, 32767);
++    keys.clear();
++    ps5::controllerSetPosition(100, 100);
++    trigger(SDL_CONTROLLER_AXIS_TRIGGERLEFT, 16384);
+     trigger(SDL_CONTROLLER_AXIS_TRIGGERRIGHT, 32767);
++    assert(SDL_JoystickSetVirtualAxis(device, SDL_CONTROLLER_AXIS_LEFTX, 32767) == 0);
++    SDL_PumpEvents();
++    tick += 50;
++    {
++        const MouseData slowed = read();
++        const int expectedX = static_cast<int>(100.0 + 500.0 * ps5::precisionFactor(16384 / 32767.0) * 0.05);
++        assert(slowed.x == expectedX && slowed.x < 125 && slowed.y == 100);
++    }
+     dispatch();
+-    assert(keys.size() == 5 && keys[3] == KEY_TAB && keys[4] == KEY_LOWERCASE_S);
++    assert((keys == std::vector<int>{KEY_LOWERCASE_S}) && "R2 must fire once while L2 emits no hotkey");
++    assert(SDL_JoystickSetVirtualAxis(device, SDL_CONTROLLER_AXIS_LEFTX, 0) == 0);
++    SDL_PumpEvents();
++    tick += 50;
+ 
+     // Ignored in exactly the contexts where the other shortcuts are ignored
+     // (the hotkey pump is disabled), and not deferred until it is enabled.
+     released();
+     keys.clear();
+-    trigger(SDL_CONTROLLER_AXIS_TRIGGERLEFT, 32767);
++    trigger(SDL_CONTROLLER_AXIS_TRIGGERRIGHT, 32767);
+     dispatch(false);
+     dispatch();
+     read();
+@@ -816,16 +893,16 @@ static void testTriggerShortcuts()
+     assert(keys.size() == 1 && keys.back() == KEY_LOWERCASE_S);
+ 
+     // No clash with Circle-as-Back: inside a modal Circle still emits exactly
+-    // one Escape, L2 still emits its own Tab, and neither swallows the other.
++    // one Escape, R2 still emits its own S, and neither swallows the other.
+     released();
+     keys.clear();
+     GameMode::enterGameMode(GameMode::kPipboy);
+-    trigger(SDL_CONTROLLER_AXIS_TRIGGERLEFT, 32767);
++    trigger(SDL_CONTROLLER_AXIS_TRIGGERRIGHT, 32767);
+     dispatch();
+-    assert((keys == std::vector<int>{KEY_TAB}));
++    assert((keys == std::vector<int>{KEY_LOWERCASE_S}));
+     assert(SDL_JoystickSetVirtualButton(device, SDL_CONTROLLER_BUTTON_B, true) == 0);
+     dispatch();
+-    assert((keys == std::vector<int>{KEY_TAB, KEY_ESCAPE}) && "Circle must still be Back");
++    assert((keys == std::vector<int>{KEY_LOWERCASE_S, KEY_ESCAPE}) && "Circle must still be Back");
+     dispatch();
+     read();
+     assert(keys.size() == 2);
+@@ -834,6 +911,7 @@ static void testTriggerShortcuts()
+     assert(keys.size() == 2);
+     GameMode::exitGameMode(GameMode::kPipboy);
+ 
++    simulateScrollCooldown = false;
+     SDL_GameControllerClose(probe);
+     assert(SDL_JoystickDetachVirtual(index) == 0);
+     SDL_JoystickClose(device);
+@@ -897,29 +975,39 @@ static void testControlMap()
+     assert(actionOf(defaults, ps5::L1) == ps5::Action::Character);
+     assert(actionOf(defaults, ps5::R1) == ps5::Action::Pipboy);
+     assert(actionOf(defaults, ps5::Options) == ps5::Action::Escape);
+-    assert(actionOf(defaults, ps5::R3) == ps5::Action::Precision);
++    assert(actionOf(defaults, ps5::R3) == ps5::Action::SwapHands);
+     assert(actionOf(defaults, ps5::Up) == ps5::Action::ArrowUp);
+     assert(actionOf(defaults, ps5::Down) == ps5::Action::ArrowDown);
+     assert(actionOf(defaults, ps5::Left) == ps5::Action::ArrowLeft);
+     assert(actionOf(defaults, ps5::Right) == ps5::Action::ArrowRight);
+     assert(actionOf(defaults, ps5::Touch) == ps5::Action::Map);
+-    assert(actionOf(defaults, ps5::L2) == ps5::Action::Map);
++    assert(actionOf(defaults, ps5::L2) == ps5::Action::Precision);
+     assert(actionOf(defaults, ps5::R2) == ps5::Action::Skilldex);
+     assert(actionOf(defaults, ps5::L3) == ps5::Action::Space);
+ 
+     const auto masks = ps5::controlMasks(defaults);
+     assert(masks.leftClick == ps5::Cross);
+     assert(masks.rightClick == ps5::Circle && masks.backOrRight == ps5::Circle);
+-    assert(masks.precision == ps5::R3);
++    assert(masks.precision == ps5::L2);
+ 
+     assert(ps5::controlActionKey(ps5::Action::Map) == KEY_TAB);
+     assert(ps5::controlActionKey(ps5::Action::Skilldex) == KEY_LOWERCASE_S);
++    assert(ps5::controlActionKey(ps5::Action::SwapHands) == KEY_LOWERCASE_B);
+     assert(ps5::controlActionKey(ps5::Action::Enter) == KEY_RETURN);
+     assert(ps5::controlActionKey(ps5::Action::ArrowRight) == KEY_ARROW_RIGHT);
+     assert(ps5::controlActionKey(ps5::Action::LeftClick) == -1);
+     assert(ps5::controlActionKey(ps5::Action::BackOrRight) == -1);
+     assert(ps5::controlActionKey(ps5::Action::Precision) == -1);
+ 
++    // D-pad aliases resolve to the exact same button bits and indices.
++    {
++        std::uint32_t btn = 0;
++        assert(ps5::controlButtonFromName("dpad_up", btn) && btn == ps5::Up);
++        assert(ps5::controlButtonFromName("dpad_down", btn) && btn == ps5::Down);
++        assert(ps5::controlButtonFromName("dpad_left", btn) && btn == ps5::Left);
++        assert(ps5::controlButtonFromName("dpad_right", btn) && btn == ps5::Right);
++    }
++
+     // The shipped default file must parse cleanly and change nothing.
+     {
+         auto shipped = defaults;
+@@ -1101,10 +1189,195 @@ static void testRemapSeam()
+     rmdir(root.c_str());
+ }
+ 
++static void testR3SwapHandsAndDpadAliasSeam()
++{
++    assert(SDL_Init(SDL_INIT_VIDEO) == 0);
++    // 1. Default config: R3 click emits KEY_LOWERCASE_B once without repeat
++    // and never slows the cursor; L2 slows the cursor without emitting a hotkey.
++    {
++        simulateScrollCooldown = true;
++        tick = 1000;
++        testAssetRoot.clear();
++        assert(directInputInit());
++        const int index = SDL_JoystickAttachVirtual(SDL_JOYSTICK_TYPE_GAMECONTROLLER,
++            SDL_CONTROLLER_AXIS_MAX, SDL_CONTROLLER_BUTTON_MAX, 0);
++        assert(index >= 0 && SDL_IsGameController(index));
++        SDL_Joystick* device = SDL_JoystickOpen(index);
++        assert(device != nullptr);
++
++        auto dispatch = []() {
++            SDL_PumpEvents();
++            ps5::controllerDispatchHotkeys(true, emit);
++        };
++        auto read = []() {
++            MouseData mouse {};
++            assert(mouseDeviceGetData(&mouse));
++            return mouse;
++        };
++
++        read();
++        dispatch();
++        keys.clear();
++
++        // R3 click -> KEY_LOWERCASE_B once, no repeat while held.
++        assert(SDL_JoystickSetVirtualButton(device, SDL_CONTROLLER_BUTTON_RIGHTSTICK, true) == 0);
++        dispatch();
++        assert((keys == std::vector<int>{KEY_LOWERCASE_B}));
++        dispatch();
++        read();
++        assert(keys.size() == 1);
++
++        // R3 held does not slow the cursor (500 px/s * 0.05s = 25 px).
++        ps5::controllerSetPosition(100, 100);
++        assert(SDL_JoystickSetVirtualAxis(device, SDL_CONTROLLER_AXIS_LEFTX, 32767) == 0);
++        SDL_PumpEvents();
++        tick += 50;
++        assert(read().x == 125);
++
++        assert(SDL_JoystickSetVirtualButton(device, SDL_CONTROLLER_BUTTON_RIGHTSTICK, false) == 0);
++        dispatch();
++        assert(keys.size() == 1);
++
++        // L2 squeezed -> slows cursor without emitting any hotkey.
++        ps5::controllerSetPosition(100, 100);
++        assert(SDL_JoystickSetVirtualAxis(device, SDL_CONTROLLER_AXIS_TRIGGERLEFT, 32767) == 0);
++        SDL_PumpEvents();
++        tick += 50;
++        const auto slow = read();
++        assert(slow.x == 103); // 100 + 500 * 0.15 * 0.05 = 103.75
++        dispatch();
++        assert(keys.size() == 1);
++
++        simulateScrollCooldown = false;
++        assert(SDL_JoystickDetachVirtual(index) == 0);
++        SDL_JoystickClose(device);
++        directInputFree();
++    }
++
++    // 2. Override: l2 = map emits KEY_TAB; all four dpad_* aliases fire their
++    // own distinct keys once per press, and held dpad_down = map follows the
++    // one-shot-per-edge rule without repeating.
++    {
++        const char body[] =
++            "[controls]\n"
++            "l2 = map\n"
++            "dpad_up = swap_hands\n"
++            "dpad_down = map\n"
++            "dpad_left = combat\n"
++            "dpad_right = rest\n";
++        const std::string root = writeConfigDir(body, sizeof(body) - 1);
++        const std::string cfg = root + "/control-override.cfg";
++        testAssetRoot = root;
++        assert(directInputInit());
++
++        const int index = SDL_JoystickAttachVirtual(SDL_JOYSTICK_TYPE_GAMECONTROLLER,
++            SDL_CONTROLLER_AXIS_MAX, SDL_CONTROLLER_BUTTON_MAX, 0);
++        assert(index >= 0 && SDL_IsGameController(index));
++        SDL_Joystick* device = SDL_JoystickOpen(index);
++        assert(device != nullptr);
++
++        auto dispatch = []() {
++            SDL_PumpEvents();
++            ps5::controllerDispatchHotkeys(true, emit);
++        };
++        auto read = []() {
++            MouseData mouse {};
++            assert(mouseDeviceGetData(&mouse));
++        };
++        read();
++        dispatch();
++        keys.clear();
++
++        assert(SDL_JoystickSetVirtualAxis(device, SDL_CONTROLLER_AXIS_TRIGGERLEFT, 32767) == 0);
++        dispatch();
++        assert((keys == std::vector<int>{KEY_TAB}));
++
++        assert(SDL_JoystickSetVirtualButton(device, SDL_CONTROLLER_BUTTON_DPAD_UP, true) == 0);
++        dispatch();
++        assert((keys == std::vector<int>{KEY_TAB, KEY_LOWERCASE_B}));
++        assert(SDL_JoystickSetVirtualButton(device, SDL_CONTROLLER_BUTTON_DPAD_UP, false) == 0);
++        dispatch();
++
++        // Held dpad_down = map emits KEY_TAB once on the press edge and does not
++        // repeat across subsequent dispatch/read cycles while held.
++        assert(SDL_JoystickSetVirtualButton(device, SDL_CONTROLLER_BUTTON_DPAD_DOWN, true) == 0);
++        dispatch();
++        assert((keys == std::vector<int>{KEY_TAB, KEY_LOWERCASE_B, KEY_TAB}));
++        dispatch();
++        read();
++        dispatch();
++        assert(keys.size() == 3);
++        assert(SDL_JoystickSetVirtualButton(device, SDL_CONTROLLER_BUTTON_DPAD_DOWN, false) == 0);
++        dispatch();
++        assert(keys.size() == 3);
++
++        assert(SDL_JoystickSetVirtualButton(device, SDL_CONTROLLER_BUTTON_DPAD_LEFT, true) == 0);
++        dispatch();
++        assert((keys == std::vector<int>{KEY_TAB, KEY_LOWERCASE_B, KEY_TAB, KEY_LOWERCASE_A}));
++        assert(SDL_JoystickSetVirtualButton(device, SDL_CONTROLLER_BUTTON_DPAD_LEFT, false) == 0);
++        dispatch();
++
++        assert(SDL_JoystickSetVirtualButton(device, SDL_CONTROLLER_BUTTON_DPAD_RIGHT, true) == 0);
++        dispatch();
++        assert((keys == std::vector<int>{KEY_TAB, KEY_LOWERCASE_B, KEY_TAB, KEY_LOWERCASE_A, KEY_LOWERCASE_Z}));
++        assert(SDL_JoystickSetVirtualButton(device, SDL_CONTROLLER_BUTTON_DPAD_RIGHT, false) == 0);
++        dispatch();
++        assert(keys.size() == 5);
++
++        assert(SDL_JoystickDetachVirtual(index) == 0);
++        SDL_JoystickClose(device);
++        directInputFree();
++        testAssetRoot.clear();
++        unlink(cfg.c_str());
++        rmdir(root.c_str());
++    }
++
++    // 3. Deterministic override precedence: when both `up` and `dpad_up` appear
++    // in the same file, the last line wins.
++    {
++        const char body[] =
++            "[controls]\n"
++            "up = rest\n"
++            "dpad_up = swap_hands\n";
++        const std::string root = writeConfigDir(body, sizeof(body) - 1);
++        const std::string cfg = root + "/control-override.cfg";
++        testAssetRoot = root;
++        assert(directInputInit());
++
++        const int index = SDL_JoystickAttachVirtual(SDL_JOYSTICK_TYPE_GAMECONTROLLER,
++            SDL_CONTROLLER_AXIS_MAX, SDL_CONTROLLER_BUTTON_MAX, 0);
++        assert(index >= 0 && SDL_IsGameController(index));
++        SDL_Joystick* device = SDL_JoystickOpen(index);
++        assert(device != nullptr);
++
++        auto dispatch = []() {
++            SDL_PumpEvents();
++            ps5::controllerDispatchHotkeys(true, emit);
++        };
++        MouseData mouse {};
++        assert(mouseDeviceGetData(&mouse));
++        dispatch();
++        keys.clear();
++
++        assert(SDL_JoystickSetVirtualButton(device, SDL_CONTROLLER_BUTTON_DPAD_UP, true) == 0);
++        dispatch();
++        assert((keys == std::vector<int>{KEY_LOWERCASE_B}));
++
++        assert(SDL_JoystickDetachVirtual(index) == 0);
++        SDL_JoystickClose(device);
++        directInputFree();
++        testAssetRoot.clear();
++        unlink(cfg.c_str());
++        rmdir(root.c_str());
++    }
++    SDL_Quit();
++}
++
+ int main()
+ {
+     testStick();
+     testResolutionAwareStickSpeed();
++    testAnalogPrecisionCurve();
+     testMapPanDirectionsAndRearming();
+     testControlMap();
+     testTriggerModel();
+@@ -1113,5 +1386,6 @@ int main()
+     testCircleBack();
+     testTriggerShortcuts();
+     testRemapSeam();
++    testR3SwapHandsAndDpadAliasSeam();
+     std::puts("Controller model and CE input seam passed");
+ }
+diff --git a/src/platform/ps5/control_map.cc b/src/platform/ps5/control_map.cc
+index ba5e0f1..0d8d0b0 100644
+--- a/src/platform/ps5/control_map.cc
++++ b/src/platform/ps5/control_map.cc
+@@ -59,6 +59,10 @@ constexpr ButtonName buttonNames[] = {
+     { "down", Down },
+     { "left", Left },
+     { "right", Right },
++    { "dpad_up", Up },
++    { "dpad_down", Down },
++    { "dpad_left", Left },
++    { "dpad_right", Right },
+     { "touch", Touch },
+     { "l2", L2 },
+     { "r2", R2 },
+@@ -131,7 +135,7 @@ ControlMap controlMapDefaults()
+     map.actions[buttonIndex(L1)] = Action::Character;
+     map.actions[buttonIndex(R1)] = Action::Pipboy;
+     map.actions[buttonIndex(Options)] = Action::Escape;
+-    map.actions[buttonIndex(R3)] = Action::Precision;
++    map.actions[buttonIndex(R3)] = Action::SwapHands;
+     map.actions[buttonIndex(Up)] = Action::ArrowUp;
+     map.actions[buttonIndex(Down)] = Action::ArrowDown;
+     map.actions[buttonIndex(Left)] = Action::ArrowLeft;
+@@ -140,7 +144,7 @@ ControlMap controlMapDefaults()
+     // told apart here; the whole surface opens the map. End turn (Space) moves
+     // to L3 so the default layout loses no function.
+     map.actions[buttonIndex(Touch)] = Action::Map;
+-    map.actions[buttonIndex(L2)] = Action::Map;
++    map.actions[buttonIndex(L2)] = Action::Precision;
+     map.actions[buttonIndex(R2)] = Action::Skilldex;
+     map.actions[buttonIndex(L3)] = Action::Space;
+     return map;
+diff --git a/src/platform/ps5/control_map.h b/src/platform/ps5/control_map.h
+index 1b94e7d..f08dbef 100644
+--- a/src/platform/ps5/control_map.h
++++ b/src/platform/ps5/control_map.h
+@@ -41,8 +41,8 @@ struct ControlMap {
+     Action actions[kButtonCount] {};
+ };
+ 
+-// Shipped defaults: exactly the bindings the port had before the override
+-// existed, plus L2 = map and R2 = skilldex.
++// Shipped defaults: R3 swaps hands, L2 is analog precision, Touch is map,
++// L3 is Space (end turn), and R2 is skilldex.
+ ControlMap controlMapDefaults();
+ 
+ enum class ControlLoad {
+diff --git a/src/platform/ps5/controller.cc b/src/platform/ps5/controller.cc
+index 7cc899d..27ec1d0 100644
+--- a/src/platform/ps5/controller.cc
++++ b/src/platform/ps5/controller.cc
+@@ -153,7 +153,13 @@ Frame poll()
+             }
+         }
+         for (const auto& binding : triggerBindings) {
+-            sample.buttons |= triggerButton(SDL_GameControllerGetAxis(controller, binding.sdl), binding.pad);
++            const int axis = SDL_GameControllerGetAxis(controller, binding.sdl);
++            if ((masks.precision & binding.pad) != 0) {
++                const double normalized = std::clamp(axis / 32767.0, 0.0, 1.0);
++                sample.precision = std::max(sample.precision, normalized);
++            } else {
++                sample.buttons |= triggerButton(axis, binding.pad);
++            }
+         }
+     } else {
+         pendingPresses = 0;
+diff --git a/src/platform/ps5/pad.h b/src/platform/ps5/pad.h
+index 93bd42c..43eab53 100644
+--- a/src/platform/ps5/pad.h
++++ b/src/platform/ps5/pad.h
+@@ -43,8 +43,26 @@ struct Sample {
+     double x = 0;
+     double y = 0;
+     std::uint32_t buttons = 0;
++    double precision = 0.0;
+ };
+ 
++constexpr double kBaseSpeed = 500.0;
++constexpr double kDeadzone = 0.18;
++constexpr double kTriggerDeadzone = 0.06;
++constexpr double kMinSpeedFactor = 0.15;
++constexpr double kTriggerExponent = 1.8;
++
++// Rationale: a linear map loses usable speed on the first few percent of
++// travel; the 6% deadzone plus the 1.8 exponent keeps light L2 contact from
++// slowing normal navigation while giving most of the deceleration in the second
++// half of the travel, where the DualSense trigger spring provides resistance.
++inline double precisionFactor(double pressure)
++{
++    double p = std::isfinite(pressure) ? std::clamp(pressure, 0.0, 1.0) : 0.0;
++    const double t = (p <= kTriggerDeadzone) ? 0.0 : (p - kTriggerDeadzone) / (1.0 - kTriggerDeadzone);
++    return 1.0 - (1.0 - kMinSpeedFactor) * std::pow(t, kTriggerExponent);
++}
++
+ struct Frame {
+     int x;
+     int y;
+@@ -86,7 +104,7 @@ public:
+     void moveBy(int dx, int dy) { move(dx, dy); }
+ 
+     // Which physical button means "precision" (slow pointer while held). The
+-    // controller sets this from the action map; R3 until told otherwise.
++    // controller sets this from the action map; L2 until told otherwise.
+     void setPrecisionButton(std::uint32_t button) { precision_ = button; }
+ 
+     int x() const { return static_cast<int>(x_); }
+@@ -106,13 +124,19 @@ public:
+             const double x = axis(sample.x);
+             const double y = axis(sample.y);
+             const double length = std::hypot(x, y);
+-            constexpr double deadzone = 0.18;
+-            if (length > deadzone && std::isfinite(seconds) && seconds > 0) {
+-                const double response = (std::min(length, 1.0) - deadzone) / (1.0 - deadzone);
++            if (length > kDeadzone && std::isfinite(seconds) && seconds > 0) {
++                const double response = (std::min(length, 1.0) - kDeadzone) / (1.0 - kDeadzone);
+                 // Keep horizontal sweep time consistent across logical resolutions,
+                 // using one scale on both axes to preserve the stick direction.
+                 const double scale = width_ / 640.0;
+-                const double speed = ((buttons_ & precision_) ? 180.0 : 500.0) * scale * response * response;
++                // Analog trigger pressure wins when pressed; otherwise any held
++                // digital precision button acts as full press (1.0).
++                double pressure = std::isfinite(sample.precision) ? std::clamp(sample.precision, 0.0, 1.0) : 0.0;
++                if (pressure <= kTriggerDeadzone && (buttons_ & (precision_ & ~(L2 | R2))) != 0) {
++                    pressure = 1.0;
++                }
++                const double factor = precisionFactor(pressure);
++                const double speed = kBaseSpeed * scale * response * response * factor;
+                 const double movement = speed * std::min(seconds, 0.05) / length;
+                 move(x * movement, y * movement);
+             }
+@@ -140,7 +164,7 @@ private:
+     double y_ = 0;
+     std::uint32_t buttons_ = 0;
+     std::uint32_t blocked_ = 0;
+-    std::uint32_t precision_ = R3;
++    std::uint32_t precision_ = L2;
+     bool connected_ = false;
+ };
+ 
