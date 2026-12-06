@@ -58,6 +58,8 @@ jobs:
             --out "$RUNNER_TEMP/dist"
 
       - name: Inspect and summarize output
+        env:
+          IS_PRIVATE: ${{ github.event.repository.private }}
         run: |
           set -euo pipefail
           title_id=$(bash tools/pins.sh get expect.title_zip.title_id)
@@ -71,7 +73,7 @@ jobs:
           {
             echo "## Personal use only — do not redistribute"
             echo
-            echo "This artifact was built from Sustainable Use License 1.0 engine"
+            echo "This package was built from Sustainable Use License 1.0 engine"
             echo "code linked against GPL-3.0 runtime code. The two licences are"
             echo "incompatible, so the combined package has no licence under which"
             echo "it may be published."
@@ -88,6 +90,30 @@ jobs:
               "$dist/$title_id/sce_module/libc.prx" \
               "$dist/$title_id.zip"
             echo '```'
+            echo
+            if [ "${IS_PRIVATE:-false}" = "true" ]; then
+              echo "### Where is the ZIP?"
+              echo
+              echo "This repository is private, so the package is attached to this run"
+              echo "as a 1-day artifact named"
+              echo "\`fallout2-ce-ps5-PPSA99742-PERSONAL-USE-ONLY-DO-NOT-REDISTRIBUTE\`."
+              echo "Download it from the artifacts section at the bottom of this page."
+            else
+              echo "### No ZIP is attached to this run — public repository"
+              echo
+              echo "Nothing was uploaded. On a public repository GitHub serves every"
+              echo "workflow artifact to anyone who is signed in, and that is the"
+              echo "redistribution the licence above forbids, so the upload step is"
+              echo "skipped. This run still built the package and verified the digests"
+              echo "above; the build itself succeeded."
+              echo
+              echo "**Want the ZIP from CI?** Fork this repository, make your fork"
+              echo "**private** (Settings → General → Danger zone → Change visibility),"
+              echo "then run *Actions → Build title ZIP → Run workflow* on your fork's"
+              echo "\`main\` — a private fork gets the artifact. On this repository or a"
+              echo "public fork, build locally instead: \`bash tools/build-local.sh\`"
+              echo "writes \`./dist/PPSA99742.zip\`, byte-identical to this run's output."
+            fi
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload artifact (short-lived, personal use only)
