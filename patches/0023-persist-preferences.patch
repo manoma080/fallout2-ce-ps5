@@ -1,0 +1,367 @@
+diff --git a/ps5/test-preferences.sh b/ps5/test-preferences.sh
+new file mode 100755
+index 0000000..305c309
+--- /dev/null
++++ b/ps5/test-preferences.sh
+@@ -0,0 +1,39 @@
++#!/usr/bin/env bash
++set -euo pipefail
++cd -- "$(dirname -- "$0")/.."
++tmp=$(mktemp -d)
++trap 'chmod -R u+rwx "$tmp" 2>/dev/null || true; rm -rf -- "$tmp"' EXIT
++mkdir -p "$tmp/assets" "$tmp/state"
++printf x >"$tmp/assets/master.dat"
++printf y >"$tmp/assets/critter.dat"
++read -ra sdl_cflags <<< "${SDL2_CFLAGS:-$(pkg-config --cflags sdl2)}"
++read -ra sdl_libs <<< "${SDL2_LIBS:-$(pkg-config --libs sdl2)}"
++"${CC:-cc}" -Dunix=1 -Ithird_party/fpattern/include -c third_party/fpattern/src/fpattern.c -o "$tmp/fpattern.o"
++"${CC:-cc}" -Ithird_party/fpattern/include -DFPAT_WINDOWS_PATHS \
++    -Dfpattern_isvalid=fpattern_windows_isvalid -Dfpattern_match=fpattern_windows_match \
++    -Dfpattern_matchn=fpattern_windows_matchn -c third_party/fpattern/src/fpattern.c -o "$tmp/fpattern-windows.o"
++"${CXX:-c++}" -std=c++17 -DFALLOUT_PS5 -ffunction-sections -fdata-sections \
++    -Isrc -Ithird_party/fpattern/include "${sdl_cflags[@]}" \
++    ps5/tests/preferences_test.cc \
++    src/preferences.cc \
++    src/settings.cc \
++    src/game_config.cc \
++    src/config.cc \
++    src/dictionary.cc \
++    src/memory.cc \
++    src/platform_compat.cc \
++    src/xfile.cc \
++    src/dfile.cc \
++    src/file_find.cc \
++    src/db.cc \
++    src/file_utils.cc \
++    src/sfall_filesystem.cc \
++    src/platform/ps5/startup.cc \
++    src/platform/ps5/screen_seed.cc \
++    "$tmp/fpattern.o" "$tmp/fpattern-windows.o" \
++    -Wl,--gc-sections "${sdl_libs[@]}" -lz -o "$tmp/preferences_test"
++
++"$tmp/preferences_test" persist-on-load "$tmp/assets" "$tmp/state"
++"$tmp/preferences_test" save-fail-log "$tmp/assets" "$tmp/state"
++
++echo 'PS5 preferences persistence tests passed'
+diff --git a/ps5/tests/preferences_test.cc b/ps5/tests/preferences_test.cc
+new file mode 100644
+index 0000000..6bcc88b
+--- /dev/null
++++ b/ps5/tests/preferences_test.cc
+@@ -0,0 +1,205 @@
++#include <cassert>
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#include <fstream>
++#include <sstream>
++#include <string>
++#include <sys/stat.h>
++#include <unistd.h>
++
++#include "art.h"
++#include "color.h"
++#include "combat.h"
++#include "combat_ai.h"
++#include "config.h"
++#include "db.h"
++#include "debug.h"
++#include "draw.h"
++#include "game.h"
++#include "game_config.h"
++#include "game_config_migration.h"
++#include "game_mouse.h"
++#include "game_sound.h"
++#include "message.h"
++#include "mouse.h"
++#include "options.h"
++#include "palette.h"
++#include "platform/ps5/startup.h"
++#include "preferences.h"
++#include "scripts.h"
++#include "settings.h"
++#include "text_font.h"
++#include "text_object.h"
++#include "window_manager.h"
++
++namespace fallout {
++
++int _SavePrefs(bool save);
++
++Config gSfallConfig;
++int gSfallConfigInitialized = 0;
++const char* gGameMsgPath = "";
++int gGameMouseItemHighlight = 0;
++
++int debugPrint(const char* format, ...) { (void)format; return 0; }
++void textObjectsSetBaseDelay(double value) { (void)value; }
++void textObjectsSetLineDelay(double value) { (void)value; }
++void gameMouseLoadItemHighlight() {}
++void aiMessageListReloadIfNeeded() {}
++int _scr_message_free() { return 0; }
++int gameSoundSetMasterVolume(int value) { (void)value; return 0; }
++void backgroundSoundSetVolume(int value) { (void)value; }
++int soundEffectsSetVolume(int value) { (void)value; return 0; }
++void speechSetVolume(int value) { (void)value; }
++void mouseSetSensitivity(double value) { (void)value; }
++void colorSetBrightness(double value) { (void)value; }
++void fontSetCurrent(int font) { (void)font; }
++FontManagerDrawTextProc* fontDrawTextPtr = nullptr;
++FontManagerGetLineHeightProc* fontGetLineHeight = nullptr;
++FontManagerGetStringWidthProc* fontGetStringWidth = nullptr;
++Color _colorTable[COLOR_PALETTE_SIZE_15BIT];
++void blitBufferToBuffer(const unsigned char* src, int width, int height, int srcPitch, unsigned char* dest, int destPitch) { (void)src; (void)width; (void)height; (void)srcPitch; (void)dest; (void)destPitch; }
++void blitBufferToBufferTrans(const unsigned char* src, int width, int height, int srcPitch, unsigned char* dest, int destPitch) { (void)src; (void)width; (void)height; (void)srcPitch; (void)dest; (void)destPitch; }
++char* getmsg(MessageList* msg, MessageListItem* entry, int num) { (void)msg; (void)entry; (void)num; return const_cast<char*>(""); }
++int _win_set_button_rest_state(int btn, bool checked, int flags) { (void)btn; (void)checked; (void)flags; return 0; }
++void windowRefresh(int win) { (void)win; }
++bool gameConfigMigrateFromF2Res(const char* gameConfigFilePath, Config* gameConfig) { (void)gameConfigFilePath; (void)gameConfig; return false; }
++FrmImage::FrmImage() {}
++FrmImage::~FrmImage() {}
++
++} // namespace fallout
++
++namespace {
++
++std::string readBytes(const std::string& path)
++{
++    std::ifstream in(path, std::ios::binary);
++    assert(in.is_open());
++    std::ostringstream ss;
++    ss << in.rdbuf();
++    return ss.str();
++}
++
++void writeBytes(const std::string& path, const std::string& content)
++{
++    std::ofstream out(path, std::ios::binary | std::ios::trunc);
++    assert(out.is_open());
++    out.write(content.data(), static_cast<std::streamsize>(content.size()));
++    assert(out.good());
++}
++
++void writeSavePreferencesBlock(const std::string& path, int subtitlesValue)
++{
++    fallout::File* stream = fallout::fileOpen(path.c_str(), "wb");
++    assert(stream != nullptr);
++    assert(fallout::fileWriteInt32(stream, static_cast<int>(fallout::GAME_DIFFICULTY_NORMAL)) == 0);
++    assert(fallout::fileWriteInt32(stream, static_cast<int>(fallout::COMBAT_DIFFICULTY_NORMAL)) == 0);
++    assert(fallout::fileWriteInt32(stream, static_cast<int>(fallout::VIOLENCE_LEVEL_NONE)) == 0);
++    assert(fallout::fileWriteInt32(stream, static_cast<int>(fallout::TARGET_HIGHLIGHT_OFF)) == 0);
++    assert(fallout::fileWriteInt32(stream, 1) == 0); // combat_looks
++    assert(fallout::fileWriteInt32(stream, 0) == 0); // combat_messages
++    assert(fallout::fileWriteInt32(stream, 0) == 0); // combat_taunts
++    assert(fallout::fileWriteInt32(stream, 1) == 0); // language_filter
++    assert(fallout::fileWriteInt32(stream, 1) == 0); // running
++    assert(fallout::fileWriteInt32(stream, subtitlesValue) == 0); // subtitles
++    assert(fallout::fileWriteInt32(stream, 0) == 0); // item_highlight
++    assert(fallout::fileWriteInt32(stream, 25) == 0); // combat_speed
++    assert(fallout::fileWriteInt32(stream, 1) == 0); // player_speedup
++    assert(fallout::fileWriteFloat(stream, 2.5f) == 0); // text_base_delay
++    assert(fallout::fileWriteInt32(stream, 12345) == 0); // master_volume
++    assert(fallout::fileWriteInt32(stream, 11111) == 0); // music_volume
++    assert(fallout::fileWriteInt32(stream, 10000) == 0); // sndfx_volume
++    assert(fallout::fileWriteInt32(stream, 9000) == 0); // speech_volume
++    assert(fallout::fileWriteFloat(stream, 1.1f) == 0); // brightness
++    assert(fallout::fileWriteFloat(stream, 1.5f) == 0); // mouse_sensitivity
++    fallout::fileClose(stream);
++}
++
++int readSubtitlesFromSavedBlock(const std::string& path)
++{
++    fallout::File* stream = fallout::fileOpen(path.c_str(), "rb");
++    assert(stream != nullptr);
++    int value = -1;
++    for (int i = 0; i < 10; ++i) {
++        assert(fallout::fileReadInt32(stream, &value) == 0);
++    }
++    fallout::fileClose(stream);
++    return value;
++}
++
++} // namespace
++
++int main(int argc, char** argv)
++{
++    assert(argc == 4);
++    const std::string mode = argv[1];
++    const std::string assets = argv[2];
++    const std::string state = argv[3];
++    const std::string cfgPath = state + "/fallout2.cfg";
++
++    writeBytes(cfgPath, "[preferences]\nsubtitles=1\n");
++    fallout::ps5InitializeStorage(assets.c_str(), state.c_str());
++
++    char arg0[] = "preferences_test";
++    char* fakeArgv[] = { arg0, nullptr };
++    assert(fallout::settingsInit(false, 1, fakeArgv));
++    fallout::preferencesInit();
++    assert(fallout::settings.preferences.subtitles == true);
++
++    if (mode == "persist-on-load") {
++        const std::string beforeCfg = readBytes(cfgPath);
++        const std::string savePath = state + "/save_prefs.bin";
++        writeSavePreferencesBlock(savePath, 0);
++
++        fallout::File* loadStream = fallout::fileOpen(savePath.c_str(), "rb");
++        assert(loadStream != nullptr);
++        assert(fallout::preferencesLoad(loadStream) == 0);
++        fallout::fileClose(loadStream);
++
++        // 1. settings.preferences.subtitles stays 1.
++        assert(fallout::settings.preferences.subtitles == true);
++
++        // 2. In-memory globals reflect cfg (subtitles=1), verified via
++        // preferencesSave() and _SavePrefs(0).
++        const std::string checkPath = state + "/check_prefs.bin";
++        fallout::File* checkStream = fallout::fileOpen(checkPath.c_str(), "wb");
++        assert(checkStream != nullptr);
++        assert(fallout::preferencesSave(checkStream) == 0);
++        fallout::fileClose(checkStream);
++        assert(readSubtitlesFromSavedBlock(checkPath) == 1);
++
++        fallout::_SavePrefs(0);
++        assert(fallout::settings.preferences.subtitles == true);
++
++        // 3. fallout2.cfg is byte-identical after the load.
++        assert(readBytes(cfgPath) == beforeCfg);
++    } else if (mode == "save-fail-log") {
++        std::fflush(stderr);
++        int pipefd[2];
++        assert(pipe(pipefd) == 0);
++        const int savedStderr = dup(STDERR_FILENO);
++        assert(savedStderr >= 0);
++        assert(dup2(pipefd[1], STDERR_FILENO) >= 0);
++        close(pipefd[1]);
++
++        assert(chmod(state.c_str(), 0555) == 0);
++        fallout::_SavePrefs(1);
++        std::fflush(stderr);
++        assert(chmod(state.c_str(), 0755) == 0);
++
++        assert(dup2(savedStderr, STDERR_FILENO) >= 0);
++        close(savedStderr);
++
++        char buf[256];
++        const ssize_t n = read(pipefd[0], buf, sizeof(buf));
++        close(pipefd[0]);
++        assert(n > 0);
++        const std::string captured(buf, static_cast<size_t>(n));
++        assert(captured == "Fallout 2 CE: failed to save preferences\n");
++    } else {
++        return 2;
++    }
++
++    return 0;
++}
+diff --git a/src/preferences.cc b/src/preferences.cc
+index 2b66cc9..75c9f1e 100644
+--- a/src/preferences.cc
++++ b/src/preferences.cc
+@@ -1,6 +1,7 @@
+ #include "options.h"
+ 
+ #include <algorithm>
++#include <stdio.h>
+ 
+ #include "art.h"
+ #include "color.h"
+@@ -871,7 +872,9 @@ int _SavePrefs(bool save)
+     settings.preferences.mouse_sensitivity = gPreferencesMouseSensitivity1;
+ 
+     if (save) {
+-        settingsSave();
++        if (!settingsSave()) {
++            fprintf(stderr, "Fallout 2 CE: failed to save preferences\n");
++        }
+     }
+ 
+     return 0;
+@@ -917,39 +920,51 @@ err:
+ // 0x49340C
+ int preferencesLoad(File* stream)
+ {
++    GameDifficulty gameDifficulty;
++    CombatDifficulty combatDifficulty;
++    ViolenceLevel violenceLevel;
++    TargetHighlight targetHighlight;
++    int combatLooks;
++    int combatMessages;
++    int combatTaunts;
++    int languageFilter;
++    int running;
++    int subtitles;
++    int itemHighlight;
++    int combatSpeed;
++    int playerSpeedup;
+     float textBaseDelay;
++    int masterVolume;
++    int musicVolume;
++    int soundEffectsVolume;
++    int speechVolume;
+     float brightness;
+     float mouseSensitivity;
+ 
+-    preferencesSetDefaults(false);
+-
+-    if (fileReadInt32Enum<GameDifficulty>(stream, &gPreferencesGameDifficulty1) == -1) goto err;
+-    if (fileReadInt32Enum<CombatDifficulty>(stream, &gPreferencesCombatDifficulty1) == -1) goto err;
+-    if (fileReadInt32Enum<ViolenceLevel>(stream, &gPreferencesViolenceLevel1) == -1) goto err;
+-    if (fileReadInt32Enum<TargetHighlight>(stream, &gPreferencesTargetHighlight1) == -1) goto err;
+-    if (fileReadInt32(stream, &gPreferencesCombatLooks1) == -1) goto err;
+-    if (fileReadInt32(stream, &gPreferencesCombatMessages1) == -1) goto err;
+-    if (fileReadInt32(stream, &gPreferencesCombatTaunts1) == -1) goto err;
+-    if (fileReadInt32(stream, &gPreferencesLanguageFilter1) == -1) goto err;
+-    if (fileReadInt32(stream, &gPreferencesRunning1) == -1) goto err;
+-    if (fileReadInt32(stream, &gPreferencesSubtitles1) == -1) goto err;
+-    if (fileReadInt32(stream, &gPreferencesItemHighlight1) == -1) goto err;
+-    if (fileReadInt32(stream, &gPreferencesCombatSpeed1) == -1) goto err;
+-    if (fileReadInt32(stream, &gPreferencesPlayerSpeedup1) == -1) goto err;
++    if (fileReadInt32Enum<GameDifficulty>(stream, &gameDifficulty) == -1) goto err;
++    if (fileReadInt32Enum<CombatDifficulty>(stream, &combatDifficulty) == -1) goto err;
++    if (fileReadInt32Enum<ViolenceLevel>(stream, &violenceLevel) == -1) goto err;
++    if (fileReadInt32Enum<TargetHighlight>(stream, &targetHighlight) == -1) goto err;
++    if (fileReadInt32(stream, &combatLooks) == -1) goto err;
++    if (fileReadInt32(stream, &combatMessages) == -1) goto err;
++    if (fileReadInt32(stream, &combatTaunts) == -1) goto err;
++    if (fileReadInt32(stream, &languageFilter) == -1) goto err;
++    if (fileReadInt32(stream, &running) == -1) goto err;
++    if (fileReadInt32(stream, &subtitles) == -1) goto err;
++    if (fileReadInt32(stream, &itemHighlight) == -1) goto err;
++    if (fileReadInt32(stream, &combatSpeed) == -1) goto err;
++    if (fileReadInt32(stream, &playerSpeedup) == -1) goto err;
+     if (fileReadFloat(stream, &textBaseDelay) == -1) goto err;
+-    if (fileReadInt32(stream, &gPreferencesMasterVolume1) == -1) goto err;
+-    if (fileReadInt32(stream, &gPreferencesMusicVolume1) == -1) goto err;
+-    if (fileReadInt32(stream, &gPreferencesSoundEffectsVolume1) == -1) goto err;
+-    if (fileReadInt32(stream, &gPreferencesSpeechVolume1) == -1) goto err;
++    if (fileReadInt32(stream, &masterVolume) == -1) goto err;
++    if (fileReadInt32(stream, &musicVolume) == -1) goto err;
++    if (fileReadInt32(stream, &soundEffectsVolume) == -1) goto err;
++    if (fileReadInt32(stream, &speechVolume) == -1) goto err;
+     if (fileReadFloat(stream, &brightness) == -1) goto err;
+     if (fileReadFloat(stream, &mouseSensitivity) == -1) goto err;
+ 
+-    gPreferencesBrightness1 = brightness;
+-    gPreferencesMouseSensitivity1 = mouseSensitivity;
+-    gPreferencesTextBaseDelay1 = textBaseDelay;
+-
+-    _JustUpdate_();
+-    _SavePrefs(0);
++    // On PS5, fallout2.cfg [preferences] is the single source of truth;
++    // discard the savegame's copy and re-sync globals from settings.
++    _SetSystemPrefs();
+ 
+     return 0;
+ 
+@@ -957,9 +972,7 @@ err:
+ 
+     debugPrint("\nOPTION MENU: Error loading option data!, using defaults.\n");
+ 
+-    preferencesSetDefaults(false);
+-    _JustUpdate_();
+-    _SavePrefs(0);
++    _SetSystemPrefs();
+ 
+     return -1;
+ }

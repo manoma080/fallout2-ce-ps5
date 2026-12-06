@@ -24,7 +24,7 @@ test -f "$engine/ps5/test-startup.sh"
 grep -Fq 'test-storage.sh' "$engine/ps5/test-startup.sh"
 
 for test in test-storage test-data-elevation test-controller test-text-dialog \
-            test-external-input test-screen-seed test-display-scale; do
+            test-external-input test-screen-seed test-display-scale test-preferences; do
     bash "$engine/ps5/$test.sh"
 done
 grep -Fq 'ps5::prepareStorage()' "$engine/src/win32.cc"
