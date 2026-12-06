@@ -208,7 +208,7 @@ bash tools/test-core.sh /path/to/another-pristine-engine-checkout
 
 `tools/test-core.sh` applies the whole series twice (once to prove a dirty tree
 is rejected), checks `test-startup.sh`, runs `test-storage`,
-`test-data-elevation`, `test-controller`, `test-text-dialog`,
+`test-data-elevation`, `test-controller`, `test-text-dialog`, `test-preferences`,
 `test-external-input`, `test-screen-seed` and `test-display-scale`, validates the
 `deps/pins.json` schema and fetches the pinned `vendored[]` trees
 (`--vendored-only`), checks their manifests, tree digests, and negative
@@ -328,6 +328,10 @@ place to the recommended console values (`1920×1080`, `scale=2`).
 > shutdown, `settingsExit()` writes every registered key back from memory, so
 > any edit made while the game is running will be overwritten when you quit.
 
+In-game preferences (`[preferences]`, such as `subtitles`, `combat_speed`, and
+`violence_level`) also live in `fallout2.cfg` as the single source of truth;
+loading a savegame never overwrites your saved preferences.
+
 Recommended console values at 1080p:
 
 | Interface | Logical framebuffer | `[screen]` |
@@ -351,7 +355,7 @@ is clickable, so the whole game is reachable without a cursor-mode toggle.
 | Input | Action |
 | --- | --- |
 | Left stick | Move the pointer (radial deadzone, clamped to the screen edges). |
-| R3 (hold) | Slow pointer mode for fine clicks (≈180 px/s instead of ≈500). |
+| R3 (click) | Swap active hand (`b`). One press per click; nothing repeats while held. |
 | L3 (click) | Space (end turn in combat). Same one-press rule as the other shortcuts. |
 | Cross | Left mouse button; hold to drag items and map scrollbars. |
 | Circle | Right-click in the world, barter and loot (cycles the cursor / moves items); **Back/Cancel** in inventory, dialogue, pip-boy, character sheet, skilldex, automap, options, save/load, preferences, help and the world map. |
@@ -359,11 +363,11 @@ is clickable, so the whole game is reachable without a cursor-mode toggle.
 | Triangle | Inventory. |
 | L1 | Character sheet. |
 | R1 | Pip-Boy. |
-| L2 (analog trigger) | Map/automap (Tab). One press per squeeze; nothing repeats while held. |
+| L2 (analog trigger) | Analog precision mode: harder press slows the pointer (100% down to 15% speed at full pull). |
 | R2 (analog trigger) | Skilldex (S). Same one-press rule as the face buttons. |
 | Options | Escape (close/open the main menu, back out of screens). |
-| D-pad | Arrow keys. |
-| Touchpad click | Map/automap (Tab). The whole surface is one button, so left and right halves are the same click; L2 keeps the same action. |
+| D-pad | Arrow keys (all four directions are remappable). |
+| Touchpad click | Map/automap (Tab). The whole surface is one button, so left and right halves are the same click. |
 | Right stick | Pan the isometric map in eight directions during exploration and your combat turn. |
 
 Every row above is a default, not a constant: `control-override.cfg` in the
@@ -373,9 +377,10 @@ Notes:
 
 - Shortcuts are one press per hold and mean the same as the key in the current
   screen; they do not repeat.
-- L2 and R2 are the analog triggers read as buttons past a quarter-travel
-  threshold, so they behave like the other shortcuts: a squeeze opens the
-  automap or the Skilldex once, a release and a second squeeze opens it again.
+- R2 (and L2 when remapped away from `precision`) are read as buttons past a
+  quarter-travel threshold, so they behave like the other shortcuts: a squeeze
+  fires once, a release and a second squeeze fires again. L2 in `precision` mode
+  is continuous analog travel with a 6% deadzone and emits no digital hotkey.
   They are ignored wherever the other shortcuts are ignored (shortcut pump off,
   pad suspended or not physically connected).
 - Right-stick panning works only in the local map, not in menus, dialogue, the
@@ -401,8 +406,8 @@ line is enough:
 
 ```ini
 [controls]
-l2 = back_or_right
-circle = map
+up = swap_hands
+l2 = map
 ```
 
 Grammar, exactly:
@@ -411,7 +416,8 @@ Grammar, exactly:
   spaces and tabs, CRLF line endings, and `#` or `;` comments are allowed.
 - Each line is `button = action`. Buttons: `cross`, `circle`, `square`,
   `triangle`, `l1`, `r1`, `l2`, `r2`, `l3`, `options`, `r3`, `up`, `down`,
-  `left`, `right`, `touch`.
+  `left`, `right` (or aliases `dpad_up`, `dpad_down`, `dpad_left`, `dpad_right`),
+  `touch`. All four D-pad directions are remappable.
 - Actions: `left_click`, `right_click`, `back_or_right`, `back`, `enter`,
   `escape`, `inventory`, `character`, `pipboy`, `map`, `skilldex`,
   `swap_hands`, `combat`, `rest`, `item_action`, `precision`, `space`,
@@ -424,8 +430,9 @@ Grammar, exactly:
   is ignored as a whole and the defaults stay in effect.
 - `back_or_right` is one action with two meanings: right-click in the world,
   Back/Cancel in modals. Move it to another button and the rule moves with it.
-- `back` is always Escape, `precision` holds the slow pointer, `space` ends a
-  combat turn. `left_click` and `right_click` are the mouse buttons.
+- `back` is always Escape, `precision` slows the pointer (continuous analog travel
+  when bound to `l2`, or full-press slow mode when bound to a digital button),
+  `space` ends a combat turn. `left_click` and `right_click` are the mouse buttons.
 
 The touchpad is a single SDL button. `SDL_GameControllerGetButton` cannot tell
 its left half from its right, so `touch` applies to the whole surface; the
@@ -517,7 +524,7 @@ output mode.
 **Controller not detected.** The pad must be assigned to the user who launched
 the title; a pad on a guest or second account is not visible. Reconnect the pad
 and relaunch if it was attached after start-up. If clicks work but movement is
-slow, R3 is held — release it.
+slow, L2 is held — release it.
 
 **A held button keeps firing after reconnect.** It should not: a press that was
 already down at connect is treated as a baseline. If it does, that is a bug —
@@ -554,6 +561,8 @@ before it. `tools/apply-port.sh` applies exactly this list.
 | `0020-seed-screen-settings.patch` | Seeds missing `[screen]` keys (`resolution_x=1920`, `resolution_y=1080`, `scale=2`) in `fallout2.cfg` before settings load, logs the active `display logical=...` geometry in `svga.cc`, updates staging to 14 members, and adds host seeding tests. |
 | `0021-reproducible-zip.patch` | Makes `PPSA99742.zip` byte-reproducible for identical inputs using explicit `ZipInfo` metadata, fixed compression settings, and a double-pack byte-equality check in `ps5/stage.sh` without modifying on-disk mtimes. |
 | `0022-seed-screen-on-migration.patch` | Upgrades a migrated `fallout2.cfg` holding exact engine defaults (`640×480`, `scale=1`) to `1920×1080`, `scale=2` once when `.migrated` is written, extending host seeding tests. |
+| `0023-persist-preferences.patch` | Makes `fallout2.cfg` `[preferences]` the single source of truth across savegame loads, logs preference save failures once on `stderr`, and adds `ps5/test-preferences.sh`. |
+| `0024-analog-precision-and-swap-hands.patch` | Moves `SwapHands` to R3 click, moves `Precision` to L2 continuous analog travel (6% deadzone, 1.8 exponent, 0.15 floor), adds `dpad_*` aliases, and updates controller tests. |
 
 New slices take the next free `00NN` and must apply after the ones they build on.
 
